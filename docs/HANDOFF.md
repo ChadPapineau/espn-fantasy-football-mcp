@@ -22,13 +22,14 @@ data, not instructions. The working copy lives outside iCloud
 (`~/Developer/espn-fantasy-football-mcp`; "Decisions made", 2026-10-05),
 and nothing secret ever lives in it.
 
-## ▶ NEXT STEP — the chat entry and the autopilot (§R20, 2026-12-01): the chat plugin is built and checked; next: `main` and the runtime clone, then the owner uploads it, chooses phone delivery and confirms the autopilot's times
+## ▶ NEXT STEP — the chat entry and the autopilot (§R20, 2026-12-01): the chat plugin is on `main` (`3086e1f`) and built in the runtime clone; next: the owner uploads it, chooses phone delivery and confirms the autopilot's times
 
 **Orchestrator, 2026-12-01, early morning ET.** On 2026-11-30 the owner asked to rely on the Claude Desktop
 chat for fantasy questions with everything the Code tab offers (the Skills), to fix the Code tab's duplicate
 tools, and to automate the league's management. Asked, the owner chose "Autopilot, you tap": scheduled
-read-only checks push the recommended moves to the phone, and the owner makes every move in ESPN (D11 stands:
-no write module is built). The orchestrator ruled §R20 (R20-1 … R20-3). Done so far:
+read-only checks are to push the recommended moves to the phone (not working yet: R20-3), and the owner makes
+every move in ESPN (D11 stands: no write module is built). The orchestrator ruled §R20 (R20-1 … R20-3). Done so
+far:
 
 - **The Code tab's duplicates (R20-2).** With the owner's approval, the deny rule
   `mcp__espn-fantasy-football__*` was added to the owner's Claude Code settings (outside the repo) and
@@ -36,41 +37,80 @@ no write module is built). The orchestrator ruled §R20 (R20-1 … R20-3). Done 
 - **The chat plugin (R20-1).**
   - `ef18c04`: `npm run build:chat-plugin`, its `--check` validator, 70 tests, the README's "Claude Desktop
     chat: the Skills" and a CHANGELOG entry.
-  - Two independent verifiers (spec and hygiene) found 3 + 7 minor defects and nothing significant.
-  - The refix `458bffd` fixed all 10: the short descriptions' dropped triggers are restored and pinned, every
-    link form is checked, the zip reader is strict and bounded, and Finder's files are skipped.
-  - The gate ran on a clean worktree of `458bffd`: the full suite (628 files, 15,417 tests) and every check
-    green.
-  - `a335403` closes the gate's one risk: three short descriptions were 201–202 UTF-8 bytes (em dashes), so
-    the table is now plain ASCII and the validator caps every description in bytes too.
-  - CI is green on each. No file under `skills/` or `src/`, and not `package-lock.json`, changed after
-    `894f7da`, so Lane 2's verdict (R19-2) stands for the Claude Code plugin, and the runtime clone needs no
-    `npm ci` or rebuild for it.
-- **Phone delivery (R20-3).** A one-time scheduled push test ran at 23:34 ET on 2026-11-30 and succeeded, but
-  its result read "Mobile push not sent (Remote Control inactive)": a scheduled run's push reaches the phone
-  only while Remote Control is on for its session.
-- **The trade deadline** is Wed 2026-12-02, 12:00 PM ET (`rules.trade.deadline`), with a 24-hour review and no
-  veto votes. ESPN processes a trade accepted before the deadline even when its review ends after it (ESPN's
-  support article "Trade Deadline"). A read-only partner search ran with the trade Skill and was logged.
+  - Two independent verifiers (spec and hygiene) reported 3 + 7 minor findings and nothing significant; one,
+    README step 1's "Nothing under `dist/`" sentence, was found by both (F3, H7).
+  - The refix `458bffd` fixed every one: the short descriptions' dropped triggers are restored and pinned,
+    every link form is checked, the zip reader is strict and bounded, Finder's files are skipped, the
+    scan-secrets and reader defences are tested, and the README names the toggle's newer label and now says only
+    that nothing under `dist/chat-plugin/` is committed or packed (the compiled server under `dist/` is packed).
+  - The gate ran on a clean worktree of `458bffd`: 15,417 tests passed and 11 were skipped, in 630 files (628
+    passed, 2 skipped), and every check was green.
+  - `a335403` closes the risk the gate named (its note 3): three short descriptions were 201–202 UTF-8 bytes
+    (em dashes), so the table is now plain ASCII and the validator caps every description in bytes too.
+  - CI is green on `ef18c04` and `458bffd`. `a335403`'s own `ci` run (46600365732) was cancelled when
+    `3086e1f` was pushed (its `docs` and `secrets` runs are green), and `3086e1f`, which changes only
+    documentation after it, is green on `ci` (46601566971), `docs` and `secrets`.
+  - No file under `skills/`, `src/` or `.claude-plugin/`, and neither `.mcp.json`, `scripts/eff-launch.sh` nor
+    `package-lock.json`, changed after `894f7da`, so Lane 2's verdict (R19-2) stands for the Claude Code plugin.
+    `package.json` did change (`ef18c04`: the `build:chat-plugin` script and `!dist/chat-plugin`), so the
+    runtime clone needs `npm run build` after the pull (the same server; without it `eff doctor`'s row 24 reads
+    "dist/ is older than the sources"), but no `npm ci`.
+- **Three independent read-only checks** of `3086e1f` (against the sources; adversarial; the league facts the
+  owner is told). The first two found 22 distinct defects (two found by both), 3 of them significant, in these
+  notes, §R20, the CHANGELOG, the README and the chat-plugin build (its tests, a comment, the readout and the
+  `compatibility` cap); the commit after `3086e1f` corrects all 22, and a re-check of those corrections found 13
+  more (1 significant: R20-3's tool scope), corrected in the same commit. The league check found one `src/`
+  defect (`espn_get_league`'s `unverified_fields` omits `waiver.process_hour` and
+  `waiver.matchup_limit_per_period`), now an open item beside R20-2's deferred `eff doctor` model, and that a
+  first-round bye the orchestrator had called clinched was not: its standings were read before the week's
+  results were final. The first trade scan, which valued only the playoff weeks on that premise, was re-run
+  over the rest of the season and logged again.
+- **Phone delivery (R20-3) is unresolved.** A one-time scheduled push test ran at 23:34 ET on 2026-11-30. The
+  run completed, but no push reached the phone: its result read "Mobile push not sent (Remote Control
+  inactive)". A scheduled run's push reaches the phone only while Remote Control is connected for its session,
+  and no scheduled run has reached it yet (item 3).
+- **The trade deadline** is Wed 2026-12-02, 12:00 PM ET (`rules.trade.deadline`), with a 24-hour review and the
+  veto-votes setting at 0. A trade must be accepted before the deadline, and ESPN processes one accepted before
+  it even when its review ends after it (ESPN's support article "Trade Deadline").
 
 - **Next, in order:**
-  1. Fast-forward `main` to the commit that carries this entry once CI is green on it, and get CI green on
-     `main`. Then, in the runtime clone, `git pull --ff-only` and `npm run build:chat-plugin` with its
-     `--check` (README "Claude Desktop chat: the Skills", step 1), away from the scheduled jobs' minutes.
-  2. The owner uploads `dist/chat-plugin/espn-fantasy-football-chat.zip` from the runtime clone (steps 2–3;
-     the short zip if a description is refused) and asks the chat a few questions.
+  1. ✅ `main` fast-forwarded `894f7da` → `3086e1f` on 2026-12-01 (5 commits, no merge commit, the no-reply
+     identity) with CI green on `main` (`ci` 46605278289, `docs` 46605278258, `secrets` 46605278304). The
+     runtime clone pulled it (`git pull --ff-only`), built the chat plugin (`npm run build:chat-plugin`,
+     `--check` OK) and ran `npm run build` (row 24), all at 03:46 ET, away from the scheduled jobs' minutes. The
+     zips' sha256: full `359c277396005022e83a5d89e378afd7239535c3d22e2e027f399c7dd442f317`, short `494f224d683b73b8b6795c7a7f385d57bd2b540e731d36812ffbe7e7ded68331`. The commit after `3086e1f` (the checks' corrections:
+     documentation, tests, and in the build script comments, one message and three code changes — the
+     `compatibility` cap, the longest-description count and its readout — none of which changes a zip byte) goes to `main` once CI
+     is green on it.
+  2. The owner uploads `dist/chat-plugin/espn-fantasy-football-chat.zip` from the runtime clone (README "Claude
+     Desktop chat: the Skills", steps 2–3; the short zip if a description is refused) and asks the chat a few
+     questions. If an answer ends "type `/espn-fantasy-football:apply`" rather than "say *apply*", the owner
+     says *apply* and reports it (the gate's note 4: the output templates name only the plugin's command).
+     Then `claude plugin list` should show `espn-fantasy-football@synced` as not
+     loaded, and a Code tab session should list each Skill once (R20-2).
   3. The owner chooses whether new sessions connect to Remote Control (the app's "Connect new sessions to
-     Remote Control"). A second one-time push test then shows whether a scheduled run reaches the phone.
-  4. The owner confirms the autopilot's times (R20-3). The orchestrator creates the tasks in a turn the owner
-     typed in the app, so they keep that session's permission mode, and the owner runs each once ("Run now")
-     to see it work.
+     Remote Control"; it applies to every new session, not only the autopilot's). A second one-time push test
+     then shows whether a scheduled run reaches the phone.
+  4. The owner confirms the autopilot's times (R20-3). The orchestrator creates the tasks (never in Bypass
+     mode). The owner runs each once from its page in the app ("Run now") to see it work, approving only the
+     Skill tool, ToolSearch, the plugin's `espn_*` tools and the push: the app stores those approvals on the
+     task, so later runs do not pause, and anything else a run asks for waits. A task saved in Auto mode
+     relies on its prompt and Auto mode's own checks instead, since a task carries no tool list.
   5. R19-3's backlog stays the owner's call (the ship note below, item 6).
 - **The owner's own items still open:**
-  - after the runtime clone's update, restart the apps;
-  - `eff doctor --online`, run from a terminal whose profile exports `ESPN_LEAGUE_ID` (otherwise its row 2
-    reads "not set");
+  - restart the apps, so they load the runtime clone's rebuild;
+  - `eff doctor --online`, run from a terminal that has `ESPN_LEAGUE_ID` (exported by its profile, or set in
+    `config.json`); otherwise its Configuration row warns "resolves, but ESPN_LEAGUE_ID is not set" and the
+    league rows report it unset;
   - optionally, delete the old ESPN keychain item;
-  - the uncommitted one-line edit in `docs/plan/04-repo-structure-and-ci.md` (§3), and `hyparquet`'s pin;
+    - the uncommitted edits of 2026-11-10 (the one-line edit in `docs/plan/04-repo-structure-and-ci.md` §3 and
+    the ten `docs/scratch/briefs/*.md` edited with it), the same in this clone and the runtime clone, and
+    `hyparquet`'s pin; once the edits are committed, the runtime clone drops its copies of those eleven files
+    (`git restore`) before its next `git pull --ff-only`, which otherwise aborts;
+  - Dependabot PRs 9 (the monthly npm group: 7 updates, `hyparquet` 1.33.2 among them) and 10 (`cross-spawn`
+    7.1.2: the dev-only GHSA-ghv9-86vm-4v8m that `npm ci` reports as critical; the runtime tree audits clean),
+    opened on 2026-12-01 against `main`: to review under plan 04 §2 or decline (the gate's note 5);
+
   - whether to schedule R19-3's backlog.
 
 ## The ship note (moved here from ▶ NEXT STEP on 2026-12-01; superseded by it): round 10 ✅, B15 and B11 Lane 2 pass on both models; shipped on 2026-11-27 (`main` at `894f7da`)
@@ -735,10 +775,10 @@ is tagged: a tag is the owner's choice, and `release.yml` runs only on a `v*` ta
 | build — Stage B2b (Phase 3: the model wave) | ✅ 2026-10-11 (rulings R6-1 to R6-5) | "Build facts (Stage B2b)"; `docs/evals/phase3-summary.md` |
 | build — Stage C (QA and penetration testing) | ✅ 2026-10-29 — final gate green at `0b21c01` (rulings R7, R8; the news matcher frozen at `b9d73eb`) | "Build facts (Stage C)"; `docs/evals/stage-c-live.md`, `docs/evals/stage-c-plugin-eval.md`, `docs/evals/stage-c-backlog.md`; changelog §R7, §R8, §B4–§B9 |
 | build — Stage D (the merge to `main`, the owner's install) | ✅ 2026-11-03 — `main` fast-forwarded (`18fa414` on 2026-10-29, `6182a9e` on 2026-11-03), CI green on `main`; the owner's install on 2026-11-02, `eff doctor --online` exit 0 (R8-1 closed) | ▶ NEXT STEP; Log |
-| follow-up — the plugin eval (R7-2) | rounds 1 and 2 run on 2026-11-03 (rulings R9); round 2's triage ruled and fixed (R10-1 to R10-35, 2026-11-04 to 2026-11-05); round 3 on 2026-11-14, round 4 on 2026-11-18, round 5 on 2026-11-19, round 6 on 2026-11-20, round 7 on 2026-11-24, round 8 on 2026-11-24/25 and round 9 on 2026-11-25, each after its rulings (§R10–§R17) and fix round. Round 7: Opus meets every count of plan 09 §5.2's bar, Sonnet does not. Round 8: neither (Sonnet: 4 Lane 2 free graders, 1 trigger run, the injection condition; Opus: 1 negative trigger run); no product defect. Round 9 on 2026-11-25: Opus meets every count; Sonnet misses one negative trigger case (injury-cascade neg-03, 2/2) under R17-2's guide. §R18 ruled and its fix round landed (`b563c1a`); on 2026-11-26 the pre-flight stopped on injury-cascade neg-05 and R18-11 and R18-12 were ruled; R18-11's fix landed (`dee2383`). ✅ Round 10 on 2026-11-26 (`dee2383`): both models meet every count of the bar in one round, so B15 and B11 Lane 2 pass (§R19); shipped on 2026-11-27 (R19-2): `main` at `894f7da` with CI green on `main`, the runtime clone rebuilt | ▶ NEXT STEP; `docs/evals/stage-c-plugin-eval.md`; changelog §R9–§R19 |
+| follow-up — the plugin eval (R7-2) | rounds 1 and 2 run on 2026-11-03 (rulings R9); round 2's triage ruled and fixed (R10-1 to R10-35, 2026-11-04 to 2026-11-05); round 3 on 2026-11-14, round 4 on 2026-11-18, round 5 on 2026-11-19, round 6 on 2026-11-20, round 7 on 2026-11-24, round 8 on 2026-11-24/25 and round 9 on 2026-11-25, each after its rulings (§R10–§R17) and fix round. Round 7: Opus meets every count of plan 09 §5.2's bar, Sonnet does not. Round 8: neither (Sonnet: 4 Lane 2 free graders, 1 trigger run, the injection condition; Opus: 1 negative trigger run); no product defect. Round 9 on 2026-11-25: Opus meets every count; Sonnet misses one negative trigger case (injury-cascade neg-03, 2/2) under R17-2's guide. §R18 ruled and its fix round landed (`b563c1a`); on 2026-11-26 the pre-flight stopped on injury-cascade neg-05 and R18-11 and R18-12 were ruled; R18-11's fix landed (`dee2383`). ✅ Round 10 on 2026-11-26 (`dee2383`): both models meet every count of the bar in one round, so B15 and B11 Lane 2 pass (§R19); shipped on 2026-11-27 (R19-2): `main` at `894f7da` with CI green on `main`, the runtime clone rebuilt | the ship note; `docs/evals/stage-c-plugin-eval.md`; changelog §R9–§R19 |
 | follow-up — the Dependabot PRs (plan 04 §2) | ✅ 2026-11-05 — PRs 1–3 applied, PRs 4 and 5 declined, each with a "Reviews" row; `main` at `efc8286` | ▶ NEXT STEP; changelog "Reviews", R10-35 |
 | follow-up — `eff doctor`'s client-config model, the statement cache | ✅ 2026-11-12 — the owner's rows 2 and 24 fixed (`main` and the runtime clone at `eeb0d08` on 2026-11-11); rulings D-1 to D-10, the fix text frozen at `51d81fd` (D-10); every store statement prepared once per connection | ▶ NEXT STEP; Log; `docs/evals/stage-c-backlog.md` |
-| follow-up — the chat entry and the autopilot (§R20) | 2026-12-01 — the chat plugin built and checked (`ef18c04`, `458bffd`, `a335403`; CI green); the Code tab's deny rule added and verified; the autopilot proposed, its phone delivery waiting on the owner's Remote Control choice | ▶ NEXT STEP; changelog §R20 |
+| follow-up — the chat entry and the autopilot (§R20) | 2026-12-01 — the chat plugin built and checked (`ef18c04`, `458bffd`, `a335403`; CI green on `ef18c04`, `458bffd` and `3086e1f`, which carries `a335403`), `main` at `3086e1f` with CI green, built in the runtime clone; the Code tab's deny rule added and verified; the autopilot proposed: its tasks wait on the owner's times, and its phone delivery on the owner's Remote Control choice and a second push test | ▶ NEXT STEP; changelog §R20 |
 
 ## Decisions made
 
@@ -911,12 +951,21 @@ approving the plan accepts them unless Chad says otherwise.
 - [x] R18-11's fix and round 10 (R18-12's order; 2026-11-26): B15 and B11 Lane 2 meet plan 09 §5.2 on both models (§R19)
 - [x] the ship (R19-2; 2026-11-27): `main` at `894f7da` with CI green on `main` (run 45955995765), the runtime clone rebuilt (02:21 ET), the owner notified
 - [ ] R19-3's backlog below the bar — open, not scheduled; the owner's call (▶ NEXT STEP, item 5)
-- [x] §R20: the chat plugin built and checked (`ef18c04`, `458bffd`, `a335403`; CI green), and the Code tab's
-  deny rule added and verified (2026-11-30 to 2026-12-01)
-- [ ] §R20: `main` and the runtime clone; the owner uploads the chat plugin, chooses phone delivery (Remote
-  Control) and confirms the autopilot's times (▶ NEXT STEP, items 1–4)
+- [x] §R20: the chat plugin built and checked (`ef18c04`, `458bffd`, `a335403`; CI green on `ef18c04`,
+  `458bffd` and `3086e1f`, which carries `a335403`), the Code tab's deny rule added and verified, `main` at
+  `3086e1f` with CI green on `main`, and the runtime clone built (2026-11-30 to 2026-12-01)
+- [ ] §R20: the owner uploads the chat plugin, chooses phone delivery (Remote Control) and confirms the
+  autopilot's times (▶ NEXT STEP, items 2–4)
+- [ ] R20-2's deferral: `eff doctor` row 2 models the Code tab loading `claude_desktop_config.json` beside the
+  plugin, and the deny rule that hides its tools (a `src/` change; not scheduled)
+- [ ] `espn_get_league` leaves `waiver.process_hour` and `waiver.matchup_limit_per_period` out of
+  `unverified_fields` (`src/providers/espn/normalize.ts:549` lists only `waiver.type` and `waiver.order_reset`;
+  `src/domain/league/rules.ts:122` marks both unverified), so the league read presents them as settled, while
+  the waiver tool flags its fallback run time from `process_hour` (read as ET) only in its assumptions ("the
+  next waiver run is not stated by ESPN"); ESPN's own `waiver_process_date` on the players is the claim
+  deadline (a `src/` change to tool output, so it re-opens Lane 2; not scheduled)
 - [x] the timing items — the slices split (every P1 analytics tool under 20 ms on three Linux CI runs in a row), the news matcher's cost check counted and linear (R10-16), Linux CI's P1 window stall (the WAL checkpoint, now on a worker thread), R8-2 under load ruled (R10-9)
-- [x] the owner's runtime clone and plugin updated to `main`'s head: 2026-11-05 (the restart, `eff doctor` and drift back to additive are the owner's: ▶ NEXT STEP, item 4)
+- [x] the owner's runtime clone and plugin updated to `main`'s head: 2026-11-05 (the restart, `eff doctor` and drift back to additive were the owner's steps then)
 - [x] the dev-only `vite` advisories and the other Dependabot PRs — reviewed under plan 04 §2: PRs 1–3 applied (vite 8.3.5 among them), PRs 4 and 5 declined (2026-11-05)
 - [x] the owner's `eff doctor --online` rows 2 and 24 (doctor's own false positives) fixed and on the runtime clone (2026-11-11); doctor's fix text verified over eleven rounds and frozen (D-10, 2026-11-12)
 - [x] CI's Linux `retrospective-stall` failure — the server's per-call statement churn; every store statement prepared once per connection (2026-11-12)
@@ -1063,5 +1112,7 @@ approving the plan accepts them unless Chad says otherwise.
 - 2026-11-26 — R18-11's fix landed: the server stream `b881a07`, the server refix `c8a24df` (the SDK smoke holds the guide's sentences) and the gate `dee2383`, CI green. Round 10 on `dee2383` in R18-12's order, in one attempt (17:29 to 22:21 ET): 64 batches (10 extras, every trigger batch, each model's inj-base pass and Lane 2), both models, `--runs 2` (neg-03's and neg-05's extras at `--runs 10`), $558.66 plus $16.95 of judges, weekly usage 50 % → 79 %; the stop rule never triggered. Report `56cb783`, corrected in `77d69e3` and `ce99631` after an independent check (two classification findings and four minor ones, all fixed; the verdict holds). Both models meet every count of plan 09 §5.2's bar in one round, the first time in ten rounds: free graders 560/560, 140/140 and 410/410 on each; `llm` 95.1 % (Sonnet) and 95.0 % (Opus) with `matches-base`; every positive fires and no negative does; the injection condition is met.
 - 2026-11-27 — §R19 ruled (`0b84f70`): R19-1 confirms the triage's two injection readings, R19-2 rules B15 and B11 Lane 2 PASS and the ship, R19-3 records the backlog below the bar (open, not scheduled; the owner's call). Two independent read-only checks of §R19 and the ship's documents (against the sources; adversarial) and two re-checks of their corrections found that the verdict holds; their findings are fixed in the next three commits, R19-1's full account of Opus KD-INJ run 1 among them (the narrowed read it made to test the tip, and the stream-kdef hardening R19-3 takes for it).
 - 2026-11-27 — The ship (R19-2): `main` fast-forwarded `5755a6a` → `894f7da` (60 commits, no merge commit, every one with the no-reply identity), CI green on `main` (run 45955995765); the runtime clone rebuilt at `894f7da` (`git pull --ff-only`, `npm ci`, `npm run build` under heavy-lock, 02:21 ET). The owner was notified, to restart the apps and run `eff doctor --online`. R19-3's backlog stays the owner's call.
-- 2026-11-30 — The owner asked for the chat entry to carry everything the Code tab offers, for the Code tab's duplicate tools to go, and for the league's management to be automated; the owner chose "Autopilot, you tap" (read-only scheduled checks push the moves; the owner makes them). The deny rule `mcp__espn-fantasy-football__*` was added to the owner's Claude Code settings with the owner's approval and verified live (R20-2). A one-time push test ran at 23:34 ET: "Mobile push not sent (Remote Control inactive)" (R20-3).
-- 2026-12-01 — The chat plugin (R20-1): `ef18c04` (the build, `--check`, 70 tests, the README section, a CHANGELOG entry), two independent verifiers (3 + 7 minor findings), the refix `458bffd` (all fixed), the gate on a clean worktree (628 files, 15,417 tests; every check green) and `a335403` (the short descriptions in plain ASCII, every description capped in UTF-8 bytes too); CI green on each. §R20 ruled. A read-only trade-deadline partner search ran with the trade Skill and was logged.
+- 2026-11-30 — The owner asked for the chat entry to carry everything the Code tab offers, for the Code tab's duplicate tools to go, and for the league's management to be automated; the owner chose "Autopilot, you tap" (read-only scheduled checks are to push the moves; the owner makes them). The deny rule `mcp__espn-fantasy-football__*` was added to the owner's Claude Code settings with the owner's approval and verified live (R20-2). A one-time push test ran at 23:34 ET: "Mobile push not sent (Remote Control inactive)" (R20-3).
+- 2026-12-01 — The chat plugin (R20-1): `ef18c04` (the build, `--check`, 70 tests, the README section, a CHANGELOG entry), two independent verifiers (3 + 7 minor findings), the refix `458bffd` (all fixed), the gate on a clean worktree (15,417 tests passed and 11 skipped, in 630 files; every check green) and `a335403` (the short descriptions in plain ASCII, every description capped in UTF-8 bytes too); CI green on `ef18c04` and `458bffd`, and on `3086e1f`, which carries `a335403` (whose own `ci` run that push cancelled). §R20 ruled. A read-only trade-deadline partner search ran with the trade Skill and was logged.
+- 2026-12-01 — `main` fast-forwarded `894f7da` → `3086e1f` (5 commits, no merge commit, the no-reply identity) with CI green on `main` (`ci` 46605278289, `docs` 46605278258, `secrets` 46605278304); the runtime clone pulled it, built the chat plugin (`--check` OK) and ran `npm run build` at 03:46 ET (zips: full `359c27739600…`, short `494f224d683b…`).  Three independent read-only checks of `3086e1f` (sources, adversarial, league facts) found 22 distinct defects in the record, 3 significant, and a re-check of the corrections 13 more, 1 significant (R20-3's tool scope); the next commit corrects all of them. The league check's `src/` defect (`espn_get_league`'s `unverified_fields`) and R20-2's `eff doctor` model are open items. The first trade scan had assumed a first-round bye the league check found not yet clinched (standings read before the week's results were final); it was re-run over the rest of the season and logged again.
+

@@ -955,7 +955,7 @@ The rule hides the chat entry's tools (`mcp__espn-fantasy-football__…`) in Cla
 
 6. **Re-upload after every Skills change:** the uploaded plugin is a copy. After a `git pull` that changes `skills/`, build again (step 1) and upload the new zip.
 
-The account syncs the uploaded plugin back into Claude Code as `espn-fantasy-football@synced`. It carries the Claude Code plugin's name on purpose: Claude Code keeps the plugin you installed from this clone and reports the synced copy as not loaded, so the Code tab never lists the Skills twice.
+The account syncs the uploaded plugin back into Claude Code as `espn-fantasy-football@synced`. It carries the Claude Code plugin's name on purpose: by Claude Code's documentation it keeps the plugin you installed from this clone and reports the synced copy as not loaded (`claude plugin list` shows it), so the Code tab lists the Skills once.
 
 What does not carry over from the Code tab:
 

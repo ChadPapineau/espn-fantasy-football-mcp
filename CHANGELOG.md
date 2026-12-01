@@ -8,7 +8,8 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
 
 ## [Unreleased]
 
-From 2026-11-27 `main` carries this section as it stands here: round 10's build (`dee2383`). The plugin
+From 2026-12-01 `main` carries this section as it stands here: round 10's build (`dee2383`) for the server
+and the Skills, unchanged, and the chat plugin's build (`ef18c04`, `458bffd`, `a335403` and the checks' corrections after `3086e1f`). The plugin
 eval's round 10 ran on the Skills, cases and server as `dee2383` builds them and met plan 09 §5.2's bar
 on both models: B11 Lane 2 and B15 pass (`docs/evals/stage-c-plugin-eval.md`; `docs/plan/changelog.md`
 §R19, R19-2). No version is tagged; a tag is the owner's choice.
@@ -25,7 +26,8 @@ on both models: B11 Lane 2 and B15 pass (`docs/evals/stage-c-plugin-eval.md`; `d
   `espn-fantasy-football/`, and that folder unzipped. Each Skill is the copy-install form
   (`espn-<name>`, references included, no evals) with only the Agent Skills spec's frontmatter keys
   and string metadata values; the manifest carries the plugin's name, so the copy synced back into
-  Claude Code yields to the plugin there, and no server or options, since the chat ignores a plugin's
+  Claude Code should yield to the plugin there (Claude Code's documentation; unobserved until the first
+  upload), and no server or options, since the chat ignores a plugin's
   server and keeps `eff print-config --client desktop`'s entry. The zips are written in pure Node;
   `--check` validates the folder (Finder's `.DS_Store` files aside) and both zips (spec keys, names,
   description caps in characters and in UTF-8 bytes, links in every Markdown and HTML form, paths that leave a Skill's folder and

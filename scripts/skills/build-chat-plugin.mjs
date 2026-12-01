@@ -12,8 +12,8 @@
 // mcpServers, no .mcp.json) and skills/espn-<name>/, build-skills' copy-install form of every Skill
 // (cross-Skill references renamed espn-<name>, references copied, no evals/) with the Agent Skills
 // spec's frontmatter keys only and every metadata value a string. The manifest carries the Claude
-// Code plugin's name, so the copy the account syncs back into Claude Code (<name>@synced) yields to
-// the plugin there. It never writes skills/ (a stale skills/ is refused: npm run build:skills first),
+// Code plugin's name, so the copy the account syncs back into Claude Code (<name>@synced) should
+// yield to the plugin there (Claude Code's documentation). It never writes skills/ (a stale skills/ is refused: npm run build:skills first),
 // writes the zips in pure Node (STORE or DEFLATE, zlib.crc32; no zip binary, no dependency), and
 // nothing it writes is committed (dist/ is git-ignored; scan-secrets refuses archives). `--check`
 // writes nothing: it validates the tree (Finder's .DS_Store files aside) and both zips
@@ -56,7 +56,7 @@ import {
   toPosix,
 } from "./_lib.mjs";
 
-/** The chat plugin's name: the Claude Code plugin's, so a synced copy never loads beside it. */
+/** The chat plugin's name: the Claude Code plugin's, so a synced copy should not load beside it. */
 export const CHAT_PLUGIN_NAME = "espn-fantasy-football";
 /** The output directory, relative to the repository root (git-ignored, never packed). */
 export const CHAT_OUT_DIR = "dist/chat-plugin";
@@ -72,7 +72,8 @@ export const ZIP_NAMES = Object.freeze({
  * Description caps: 1,024 characters per the Agent Skills spec and the claude.com docs; the Help
  * Center says 200, so the short variant fits that too (which one the upload enforces is unresolved).
  * Whether it counts characters or UTF-8 bytes is unknown as well, so a description must fit its cap
- * in both (bytes are never fewer than characters or UTF-16 units, so that covers every count).
+ * in both (UTF-8 bytes are never fewer than code points or UTF-16 units, so that covers each count of
+ * the parsed value — not of the quoted YAML text, two more, nor of a normalized form).
  */
 export const DESCRIPTION_CAPS = Object.freeze({ full: 1024, short: 200 });
 /** The upload's limits: 5,000 files and 200 MB. */
@@ -296,7 +297,7 @@ export function chatBundles(opts = {}) {
     errors.push(".claude-plugin/plugin.json: not a JSON object");
   else if (isRecord(cc) && cc["name"] !== CHAT_PLUGIN_NAME) {
     errors.push(
-      `.claude-plugin/plugin.json: name ${JSON.stringify(cc["name"])} — the chat plugin carries the Claude Code plugin's name, "${CHAT_PLUGIN_NAME}", so the copy synced back into Claude Code yields to it`,
+      `.claude-plugin/plugin.json: name ${JSON.stringify(cc["name"])} — the chat plugin carries the Claude Code plugin's name, "${CHAT_PLUGIN_NAME}", so the copy synced back into Claude Code should yield to it`,
     );
   }
   if (plugin !== "" && plugin !== CHAT_PLUGIN_NAME)
@@ -440,8 +441,8 @@ function frontmatterProblems(text, dir, variant) {
     if (v !== undefined && typeof v !== "string") out.push(`${k} must be a string`);
   }
   const compat = fm.data["compatibility"];
-  if (typeof compat === "string" && [...compat].length > 500)
-    out.push("compatibility is over 500 characters");
+  if (typeof compat === "string" && Buffer.byteLength(compat, "utf8") > 500)
+    out.push("compatibility is over 500 characters or UTF-8 bytes");
   return out;
 }
 
@@ -1202,7 +1203,10 @@ export function buildChatPlugin(opts = {}) {
     for (const [p, data] of files)
       if (p.endsWith("/SKILL.md")) {
         const d = parseFrontmatter(data.toString("utf8")).data["description"];
-        longest[variant] = Math.max(longest[variant], typeof d === "string" ? [...d].length : 0);
+        longest[variant] = Math.max(
+          longest[variant],
+          typeof d === "string" ? Buffer.byteLength(d, "utf8") : 0,
+        );
       }
   }
   if (errors.length) return failed(errors);
@@ -1348,7 +1352,7 @@ export function main(argv) {
   if (r.errors.length) return 1;
   process.stdout.write(
     `build-chat-plugin: ${String(r.skills.length)} Skill(s); wrote ${r.written.join(", ")}\n` +
-      `build-chat-plugin: longest description — full ${String(r.longest.full)} of ${String(DESCRIPTION_CAPS.full)}, short ${String(r.longest.short)} of ${String(DESCRIPTION_CAPS.short)} characters\n`,
+      `build-chat-plugin: longest description — full ${String(r.longest.full)} of ${String(DESCRIPTION_CAPS.full)}, short ${String(r.longest.short)} of ${String(DESCRIPTION_CAPS.short)} UTF-8 bytes (characters are never more)\n`,
   );
   return 0;
 }

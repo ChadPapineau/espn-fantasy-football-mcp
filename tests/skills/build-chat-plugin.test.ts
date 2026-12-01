@@ -516,6 +516,24 @@ describe("validateBundle — each rule fails on a crafted bad bundle", () => {
     ).toMatch(/name ".*" must be 1-64 lowercase letters, digits and single hyphens/);
   });
 
+  it("a compatibility over 500 characters or UTF-8 bytes", () => {
+    const withCompat = (value: string) =>
+      mutate(GOOD.full, skillMd("weekly"), (x) =>
+        x.replace(
+          "name: espn-weekly",
+          `name: espn-weekly\ncompatibility: ${JSON.stringify(value)}`,
+        ),
+      );
+    expect(v(withCompat("c".repeat(500)))).toBe("");
+    expect(v(withCompat("c".repeat(501)))).toMatch(
+      /compatibility is over 500 characters or UTF-8 bytes/,
+    );
+    // 300 characters but 600 bytes: refused, since the upload may count bytes
+    const wide = "é".repeat(300);
+    expect(chars(wide)).toBe(300);
+    expect(v(withCompat(wide))).toMatch(/compatibility is over 500 characters or UTF-8 bytes/);
+  });
+
   it("a reserved word in a name, and a name that is not its folder", () => {
     const claude = mutate(GOOD.full, skillMd("weekly"), (t) =>
       t.replace("name: espn-weekly", "name: espn-claude-weekly"),
@@ -551,6 +569,21 @@ describe("validateBundle — each rule fails on a crafted bad bundle", () => {
     const at200bytes = `—${"y".repeat(200 - 3 - PLATFORM_PHRASE.length - 1)} ${PLATFORM_PHRASE}`;
     expect(Buffer.byteLength(at200bytes, "utf8")).toBe(200);
     expect(v(withDescription(GOOD.short, "weekly", JSON.stringify(at200bytes)), "short")).toBe("");
+    // one byte over in 199 characters: refused (the boundary)
+    const at201bytes = `—${"y".repeat(201 - 3 - PLATFORM_PHRASE.length - 1)} ${PLATFORM_PHRASE}`;
+    expect(chars(at201bytes)).toBe(199);
+    expect(Buffer.byteLength(at201bytes, "utf8")).toBe(201);
+    expect(v(withDescription(GOOD.short, "weekly", JSON.stringify(at201bytes)), "short")).toMatch(
+      /description is 201 UTF-8 bytes \(the short variant's cap is 200, and the upload may count bytes\)/,
+    );
+    // over the cap in characters and in bytes: reported once, in characters
+    expect(
+      v(withDescription(GOOD.short, "weekly", JSON.stringify(at201)), "short")
+        .split("\n")
+        .filter((l) => l.includes("description is")),
+    ).toEqual([
+      "t: skills/espn-weekly/SKILL.md: description is 201 characters (the short variant's cap is 200)",
+    ]);
     // the full cap counts bytes too
     const fullDashes = `${"—".repeat(10)}${"z".repeat(1024 - 10 - PLATFORM_PHRASE.length - 1)} ${PLATFORM_PHRASE}`;
     expect(chars(fullDashes)).toBe(1024);
@@ -1761,6 +1794,21 @@ describe("the CLI", () => {
     expect(b.stdout).toContain(ZIP_NAMES.full);
     expect(b.stdout).toContain(ZIP_NAMES.short);
     expect(b.stdout).toMatch(/13 Skill\(s\)/);
+    // the readout counts UTF-8 bytes, the count that binds: the longest full description as built
+    const skillsDir = path.join(out, CHAT_PLUGIN_NAME, "skills");
+    const fullBytes = readdirSync(skillsDir).map((s) =>
+      Buffer.byteLength(
+        fmString(
+          parseFrontmatter(readFileSync(path.join(skillsDir, s, "SKILL.md"), "utf8")).data
+            .description,
+        ),
+        "utf8",
+      ),
+    );
+    expect(b.stdout).toContain(
+      `longest description — full ${String(Math.max(...fullBytes))} of 1024, short `,
+    );
+    expect(b.stdout).toMatch(/short \d+ of 200 UTF-8 bytes \(characters are never more\)/);
     const c = run(["--check", "--root", t.root, "--out", out]);
     expect(c.status, c.stderr).toBe(0);
     expect(c.stdout).toMatch(/OK/);
