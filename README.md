@@ -34,6 +34,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io/) server, writt
 - [Tool reference](#tool-reference)
 - [Skills reference](#skills-reference)
 - [Quickstart and installation](#quickstart-and-installation)
+  - [Claude Desktop chat: the Skills](#claude-desktop-chat-the-skills)
   - [Install from a release](#install-from-a-release)
 - [Safe credential setup](#safe-credential-setup)
 - [Configuration](#configuration)
@@ -908,6 +909,8 @@ claude plugin marketplace add ~/src/espn-fantasy-football-mcp
 claude plugin install espn-fantasy-football@espn-fantasy-football-mcp --config league_id="$ESPN_LEAGUE_ID"
 #    Claude Desktop chat ignores a plugin's server: print its launch configuration (absolute paths) and add it
 eff print-config --client desktop
+#    The chat's Skills are a plugin you upload, and the Desktop Code tab loads this entry too: see
+#    "Claude Desktop chat: the Skills" below (its deny rule keeps the Code tab's tool list single)
 
 # 6. Schedule the zero-token jobs: the daily drift probe, dataset refreshes, nightly snapshots
 eff install-launchd
@@ -919,11 +922,46 @@ Notes on the steps:
 - **`npm ci`, never `npm install`**, with `ignore-scripts=true` and exact pins: the lockfile's integrity hashes are the provenance — `package-lock.json` in a clone, and in a release install the tarball's `npm-shrinkwrap.json`, which is that same file.
 - **Step 3 fails at setup time, not mid-week.** A mis-pasted cookie is rejected by one definitive check against your league and deleted again.
 - **The plugin comes from your built clone, not from GitHub.** Its server is the launch shim `scripts/eff-launch.sh`, which runs `dist/cli.js` — a build output that git never carries. A plugin added from GitHub (`<owner>/<repo>`) is that git tree: Claude Code installs its locked dependencies but builds nothing, so the shim exits with "dist/cli.js is missing" in every session. Added from the built clone, the install copies the clone, `dist/` included, into Claude Code's plugin cache and installs the locked dependencies there (`npm ci --ignore-scripts`, Claude Code 2.1.238); the cache never builds anything.
-- **One registration per client.** In Claude Code the plugin registers the server itself — its tools appear as `mcp__plugin_espn-fantasy-football_espn-fantasy-football__espn_<tool>`. `eff print-config --client code` prints the other route, a user-scope `claude mcp add` entry for Claude Code without the plugin (the Skills then copied into `~/.claude/skills/`: `node scripts/skills/build-skills.mjs --copy-out dist/skills-copy`, then the `espn-<name>` directories): use it **instead of the plugin, never beside it** — both at once start two servers and list every tool twice. `eff doctor` row 2 checks this by modelling Claude Code 2.1.308's config rules, so after a Claude Code update a row-2 warning about `known_marketplaces.json` may be doctor's model rather than your install: `claude plugin list` shows what loads. Claude Desktop chat ignores a plugin's server, so it always takes step 5's `eff print-config --client desktop`; its Skills load from the plugin or from per-Skill zips. The `espn.<workflow>` prompts work wherever prompts do.
+- **One registration per client.** In Claude Code the plugin registers the server itself — its tools appear as `mcp__plugin_espn-fantasy-football_espn-fantasy-football__espn_<tool>`. `eff print-config --client code` prints the other route, a user-scope `claude mcp add` entry for Claude Code without the plugin (the Skills then copied into `~/.claude/skills/`: `node scripts/skills/build-skills.mjs --copy-out dist/skills-copy`, then the `espn-<name>` directories): use it **instead of the plugin, never beside it** — both at once start two servers and list every tool twice. `eff doctor` row 2 checks this by modelling Claude Code 2.1.308's config rules, so after a Claude Code update a row-2 warning about `known_marketplaces.json` may be doctor's model rather than your install: `claude plugin list` shows what loads. Claude Desktop chat ignores a plugin's server, so it always takes step 5's `eff print-config --client desktop`, and it takes its Skills from the chat plugin you upload ([Claude Desktop chat: the Skills](#claude-desktop-chat-the-skills)). The Desktop app's Code tab loads that `claude_desktop_config.json` entry as well, so with both the plugin and the chat entry every ESPN tool shows twice in Code-tab sessions — as `mcp__plugin_espn-fantasy-football_espn-fantasy-football__espn_<tool>` and as `mcp__espn-fantasy-football__espn_<tool>`. The fix is a deny rule in your Claude Code user settings, `"mcp__espn-fantasy-football__*"` (that section's step 5): it hides the chat entry's tools in Claude Code only, and the chat is unaffected. The `espn.<workflow>` prompts work wherever prompts do.
 - **First use:** run the `onboard` Skill (`/espn-fantasy-football:onboard` from the plugin, `/espn-onboard` from a copy install, or the `espn.onboard` prompt). It restates your league's format, checks the scoring engine against ESPN's own points per stat, and asks the one question settings cannot answer — how your league seeds its playoffs.
 - **Upgrade:** `git pull && npm ci && npm run build` in the runtime clone, then `claude plugin marketplace update espn-fantasy-football-mcp` and `claude plugin update espn-fantasy-football@espn-fantasy-football-mcp`. A current client reads a plugin from a folder marketplace in place (the update says it is "read from its folder"), so the new build loads at the next session start with its settings kept; where the update instead reports an old copy kept at an unchanged version (a development build on an older client), `claude plugin uninstall espn-fantasy-football@espn-fantasy-football-mcp` and install it again as in step 5. Restart the client, then `eff doctor`; re-run `eff print-config` and `eff install-launchd` whenever the Node path changed.
 - **Uninstall:** `eff uninstall` removes the launchd jobs, both possible credential stores, the cache and (after asking) the configuration directory; it prints — and does not edit — the client configuration entry to remove, and it tells you that deleting local copies does **not** invalidate the ESPN session itself. The plugin goes with `claude plugin uninstall espn-fantasy-football@espn-fantasy-football-mcp`, then `claude plugin marketplace remove espn-fantasy-football-mcp`. With `--export-log <path>` it first writes the recommendation log and the snapshots — the live store's and those only a backup holds — to a new file.
 - **Restore a backup:** `eff doctor` (row 5) prints the steps with your paths. Stop everything that opens the store (quit the clients, `eff uninstall-launchd`); move `store.sqlite` out of the cache **together with** its `-wal`, `-shm` and `-journal` files — SQLite replays a leftover `-wal` over a restored copy; copy the backup from `<cache>/backups` in as `store.sqlite` and `chmod 600` it; then `eff doctor` and `eff install-launchd`.
+
+### Claude Desktop chat: the Skills
+
+The Desktop chat runs this server from step 5's `eff print-config --client desktop` entry, but it does not see the Claude Code plugin's Skills. It loads Skills from a plugin uploaded to your Claude account and ignores a local server in one, so the chat plugin is the thirteen Skills only, built from this clone, and the server stays the `claude_desktop_config.json` entry. In the runtime clone:
+
+```sh
+npm run build:chat-plugin
+node scripts/skills/build-chat-plugin.mjs --check
+```
+
+1. **Build** (the block above). It writes `dist/chat-plugin/`: `espn-fantasy-football-chat.zip` and `espn-fantasy-football-chat-short.zip`, each holding one folder, `espn-fantasy-football/` (`.claude-plugin/plugin.json`, with no server and no options, and the Skills as `skills/espn-<name>/` with their `references/`, without evals), plus that folder unzipped, to look at. `--check` validates the folder and both zips again and confirms they are what `skills/` builds now. Nothing under `dist/` is committed or packed.
+2. **Turn on code execution:** Settings > Capabilities > **Code execution and file creation**. Skills run there: each Skill's folder is copied into the sandbox and its `references/` are read from it.
+3. **Upload the plugin:** Customize > Plugins > Add > **Upload plugin**, then choose `dist/chat-plugin/espn-fantasy-football-chat.zip`. If the upload refuses a description as too long, upload `dist/chat-plugin/espn-fantasy-football-chat-short.zip` instead: Anthropic's documentation gives the description cap as 1,024 characters in one place and 200 in another, and the short zip keeps every description within 200.
+4. **Keep the server** step 5 configured: the `espn-fantasy-football` entry `eff print-config --client desktop` prints, with `EFF_TOOLSET=full`, either in its `env` (`EFF_TOOLSET=full eff print-config --client desktop` prints it there) or in `config.json`. The five P1 Skills stop under `core`. Restart Claude Desktop after changing the entry.
+5. **Keep that entry's tools out of Claude Code:** the Desktop app's Code tab loads the `claude_desktop_config.json` servers too, so beside the plugin every ESPN tool would show twice there. Add this deny rule to your Claude Code user settings, `~/.claude/settings.json` (merge it into what is already there):
+
+```json
+{
+  "permissions": {
+    "deny": ["mcp__espn-fantasy-football__*"]
+  }
+}
+```
+
+The rule hides the chat entry's tools (`mcp__espn-fantasy-football__…`) in Claude Code only: the plugin's own `mcp__plugin_espn-fantasy-football_espn-fantasy-football__…` tools stay, and the chat is unaffected. Add it only beside the plugin; on the route without the plugin (`eff print-config --client code`, a `claude mcp add` entry with that same key) the rule would hide your only server.
+
+6. **Re-upload after every Skills change:** the uploaded plugin is a copy. After a `git pull` that changes `skills/`, build again (step 1) and upload the new zip.
+
+The account syncs the uploaded plugin back into Claude Code as `espn-fantasy-football@synced`. It carries the Claude Code plugin's name on purpose: Claude Code keeps the plugin you installed from this clone and reports the synced copy as not loaded, so the Code tab never lists the Skills twice.
+
+What does not carry over from the Code tab:
+
+- **No slash commands.** The chat's Skills are named `espn-<name>` (`espn-weekly`, `espn-start-sit`, …) and start from what you ask. For the exact clicks of a change you agreed, say **apply**: `/espn-fantasy-football:apply` is the Code tab's command, and the Skills' own text tells the chat to ask for *apply* instead.
+- **Triggering rests on the descriptions.** Claude Code's `when_to_use` trigger lists are not part of the Agent Skills specification an upload accepts, so the full zip appends each Skill's list to its description ("Use when the user asks: …"), and the short zip carries a hand-written description of at most 200 characters per Skill.
+- **Untested by the plugin eval.** Lane 2 (`claude plugin eval`) runs in Claude Code against the plugin. The chat plugin is checked for its structure (`--check`, `tests/skills/build-chat-plugin.test.ts`), and its short descriptions only against a word-overlap check of each Skill's trigger evals, not in a model run.
 
 ### Install from a release
 

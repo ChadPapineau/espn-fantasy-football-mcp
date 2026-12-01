@@ -54,9 +54,10 @@ describe("package.json", () => {
     expect(pkg.files).toEqual([
       "dist",
       // generated local outputs under dist/ are never packed (the plugin-eval suite embeds local
-      // paths; the Skills copy tree duplicates skills/)
+      // paths; the Skills copy tree and the chat plugin's tree and zips duplicate skills/)
       "!dist/plugin-evals",
       "!dist/skills-copy",
+      "!dist/chat-plugin",
       "scripts/eff-launch.sh",
       "skills",
       ".claude-plugin",
@@ -167,6 +168,9 @@ describe("package.json", () => {
       "node scripts/skills/build-skills.mjs --copy-out dist/skills-copy",
     );
     expect(pkg.scripts?.build).toBe("tsc -p tsconfig.build.json");
+    // the Claude chat plugin (README "Claude Desktop chat: the Skills"): a tree and two zips in
+    // git-ignored dist/chat-plugin, built from the copy-install form
+    expect(pkg.scripts?.["build:chat-plugin"]).toBe("node scripts/skills/build-chat-plugin.mjs");
     // plan 10 B15: the plugin-eval suite is generated into git-ignored dist/plugin-evals
     expect(pkg.scripts?.["build:plugin-evals"]).toBe("node scripts/skills/build-plugin-evals.mjs");
   });
