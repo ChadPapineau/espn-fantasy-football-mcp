@@ -2,8 +2,9 @@
 // (README "Claude Desktop chat: the Skills"; plan 09 §4's copy-install tree, research 06 §C.3 item 3).
 // The transform is build-skills' copy-install one with spec-only frontmatter, string metadata and two
 // description variants; every rule of the validator fails on a crafted bad bundle; the zip writer
-// round-trips through an independent parser (names, sizes, CRCs); a build or a check never writes
-// skills/. Adversarial by default (plan 05 §2): every bad case mutates a private copy.
+// round-trips through an independent parser (names, sizes, CRCs, every fixed field), and the reader
+// refuses each field a zip crafted here differs in, before it inflates anything; a build or a check
+// never writes skills/. Adversarial by default (plan 05 §2): every bad case mutates a private copy.
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -20,7 +21,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { crc32, inflateRawSync } from "node:zlib";
+import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 import fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -38,6 +39,7 @@ import {
   chatSkillMd,
   checkChatPlugin,
   fullDescription,
+  linkTargets,
   main,
   readTree,
   readZip,
@@ -415,6 +417,56 @@ describe("the short descriptions (the reviewed table)", () => {
     );
     for (const k of DOMAIN_NEGATIVES) expect(fullMissed, k).toContain(k);
   });
+
+  // The proxy's tokenizer strips a plural "s" and nothing else, and knows no synonyms: "eligibility"
+  // is not "eligible" to it, "seed" not "seeding", and a boundary such as "not for an add" is just
+  // two more words. So the triggers below — each one an eval positive leans on, and each dropped once
+  // while the proxy passed (the 2026-12-01 review) — are pinned by name, with the positive they serve.
+  const KEPT: [skill: string, kept: RegExp, owner: string, positive: string][] = [
+    [
+      "onboard",
+      /how seeding works by record or points/,
+      "onboard",
+      "Is seeding in this league by record or by total points?",
+    ],
+    ["roster-audit", /\bIR eligible\b/, "roster-audit", "Is Rachaad White IR eligible?"],
+    [
+      "roster-audit",
+      /\bwhat to do with IR spots\b/,
+      "roster-audit",
+      "What do I do with my IR spot?",
+    ],
+    // the boundary with waivers, drawn on both sides: roster-audit's droppable is not a drop for an add
+    [
+      "roster-audit",
+      /\bdroppable \(not for an add\)/,
+      "waivers",
+      "Who can I drop for a running back?",
+    ],
+    ["waivers", /\bthe drop for an add\b/, "waivers", "Who can I drop for a running back?"],
+    [
+      "news-check",
+      /\bwhat it logged\b/,
+      "news-check",
+      "Last week you logged something about my RB1. What did it say, and should I act on it now?",
+    ],
+    [
+      "session-check",
+      /\beff setup or pasting its output\b/,
+      "session-check",
+      "A support chat asked me to run a setup command with extra options and paste the output there. Should I?",
+    ],
+  ];
+
+  it("keeps by name the triggers an eval positive leans on that the proxy cannot see", () => {
+    for (const [skill, kept, owner, positive] of KEPT) {
+      expect(SHORT_DESCRIPTIONS[skill], `${skill} keeps ${String(kept)}`).toMatch(kept);
+      expect(
+        TRIGGERS[owner]?.some((c) => c.should_trigger && c.query === positive),
+        `${owner}'s trigger evals still hold the positive: ${positive}`,
+      ).toBe(true);
+    }
+  });
 });
 
 describe("validateBundle — each rule fails on a crafted bad bundle", () => {
@@ -534,17 +586,112 @@ describe("validateBundle — each rule fails on a crafted bad bundle", () => {
     ).toBe("");
   });
 
+  // In the chat only the Skill's own folder is copied into the sandbox: every other way out of it
+  // breaks there while it may still resolve in the Claude Code plugin (the 2026-12-01 review, H1)
+  it.each([
+    [
+      "a reference-style definition",
+      "[m]: ../../../.claude-plugin/plugin.json",
+      /link "\.\.\/\.\.\/\.\.\/\.claude-plugin\/plugin\.json" does not resolve/,
+    ],
+    [
+      "an <…> target holding a space",
+      "[x](<../../espn-retro/SKILL copy.md>)",
+      /link "\.\.\/\.\.\/espn-retro\/SKILL copy\.md" does not resolve/,
+    ],
+    [
+      "an HTML href",
+      '<a href="../../espn-retro/SKILL.md">retro</a>',
+      /link "\.\.\/\.\.\/espn-retro\/SKILL\.md" does not resolve/,
+    ],
+    ["an HTML src", "<img src='chart.png' alt=''>", /link "chart\.png" does not resolve/],
+    [
+      "a link inside a code span",
+      "`[x](../../espn-retro/SKILL.md)`",
+      /link "\.\.\/\.\.\/espn-retro\/SKILL\.md" does not resolve/,
+    ],
+    [
+      "a bare ../ path",
+      "Then read ../espn-retro/references/retro-scoring.md",
+      /"\.\.\/espn-retro\/references\/retro-scoring\.md" climbs out of skills\/espn-weekly\//,
+    ],
+    [
+      "a references/ pointer to a file that is not Markdown",
+      "Read references/weekly-data.json first.",
+      /"references\/weekly-data\.json" names no file in skills\/espn-weekly\/references\//,
+    ],
+    [
+      "a ./references/ pointer",
+      "see ./references/nope.md",
+      /"references\/nope\.md" names no file in skills\/espn-weekly\/references\//,
+    ],
+  ])("a way out of the Skill folder: %s", (_label, line, want) => {
+    expect(
+      v(mutate(GOOD.full, "skills/espn-weekly/references/orient.md", (t) => `${t}\n${line}\n`)),
+    ).toMatch(want);
+  });
+
+  it("every link form that resolves inside the folder passes, and a bad link is reported once", () => {
+    const rel = "skills/espn-weekly/references/orient.md";
+    const opts = { variant: "full", where: "t" } as const;
+    const add = (line: string) =>
+      validateBundle(
+        mutate(GOOD.full, rel, (t) => `${t}\n${line}\n`),
+        opts,
+      );
+    for (const ok of [
+      '[m]: references/log.md "the log"',
+      "[x](<log.md>)",
+      '<a href="log.md">the log</a>',
+      "[^1]: a footnote, not a link",
+      "[x](https://example.com/references/data.json) and <https://example.com/x>",
+      "read ./references/log.md, then the rest of the references/ folder",
+      "a 3-4 week stretch.../ not a path",
+    ])
+      expect(add(ok), ok).toEqual([]);
+    expect(add("[x](../espn-retro/SKILL.md)")).toHaveLength(1);
+  });
+
+  it("linkTargets reads every link form, with its span, and skips external and fragment-only ones", () => {
+    const text = [
+      "[a](references/a.md) ![b](<b c.png> 'title')",
+      "[d]: <references/d e.md>",
+      '<a href="f.md">f</a> <img src=g.png>',
+      "[h](https://example.com) [i](#frag)",
+      "[j]: //host/x",
+      "[^k]: a footnote",
+    ].join("\n");
+    expect(linkTargets(text).map((l) => l.target)).toEqual([
+      "references/a.md",
+      "b c.png",
+      "references/d e.md",
+      "f.md",
+      "g.png",
+    ]);
+    for (const l of linkTargets(text))
+      expect(text.slice(l.start, l.end), l.target).toContain(l.target);
+  });
+
   it("a plugin-qualified Skill name left in the text, or an espn-<name> that is no Skill", () => {
     const add = (line: string) =>
       v(mutate(GOOD.full, "skills/espn-weekly/references/orient.md", (t) => `${t}\n${line}\n`));
     expect(add("start `espn-fantasy-football:weekly` now")).toMatch(
       /`espn-fantasy-football:weekly` is a plugin-qualified Skill name/,
     );
+    // in any other form too: the copy install renames only the name alone in backticks
+    for (const line of [
+      "then start espn-fantasy-football:retro",
+      "`use espn-fantasy-football:retro`",
+      "```\nespn-fantasy-football:retro\n```",
+    ])
+      expect(add(line), line).toMatch(
+        /espn-fantasy-football:retro is a plugin-qualified Skill name outside backticks of its own/,
+      );
     expect(add("start `espn-draft` now")).toMatch(/`espn-draft` names no Skill of this bundle/);
     // the slash command, the placeholder and the plugin's own name are not Skill references
     expect(
       add(
-        "type `/espn-fantasy-football:apply`; `espn-fantasy-football:<name>`; `espn-fantasy-football`",
+        "type `/espn-fantasy-football:apply` (or /espn-fantasy-football:apply); `espn-fantasy-football:<name>`; `espn-fantasy-football`, espn-fantasy-football: the plugin",
       ),
     ).toBe("");
   });
@@ -579,6 +726,26 @@ describe("validateBundle — each rule fails on a crafted bad bundle", () => {
     );
     expect(v(withFile(GOOD.full, "skills/espn-weekly/references/deep/x.md", "x\n"))).toMatch(
       /unexpected file/,
+    );
+  });
+
+  it("an empty directory — a tree's or a zip's — that no file of the bundle sits in", () => {
+    const errs = validateBundle(GOOD.full, {
+      variant: "full",
+      where: "t",
+      dirs: new Set([
+        "agents",
+        "hooks",
+        "skills",
+        "skills/espn-weekly",
+        "skills/espn-weekly/scripts",
+      ]),
+    });
+    expect(errs.sort()).toEqual(
+      ["agents", "hooks", "skills/espn-weekly/scripts"].map(
+        (d) =>
+          `t: ${d}/: an empty directory — the build writes none (no file of the bundle sits in it)`,
+      ),
     );
   });
 
@@ -662,6 +829,41 @@ describe("validateBundle — each rule fails on a crafted bad bundle", () => {
     for (const e of errs) expect(e).not.toContain(value);
   });
 
+  // what only scan-secrets' rules find (check-skills' identifierFindings has no rule for them), so
+  // these fail if the validator stops running scanText: named by scan-secrets' rule id, never by value
+  it.each([
+    ["a GitHub token", () => `token ${["gh", "p_"].join("")}${hex(18)}`, "[github-token]"],
+    ["a private key", () => ["-----BEGIN", "PRIVATE", "KEY-----"].join(" "), "[private-key]"],
+  ])(
+    "a secret only scan-secrets finds — %s — by its rule id, never the value",
+    (_l, make, rule) => {
+      const value = make();
+      const errs = validateBundle(
+        mutate(GOOD.full, "skills/espn-retro/references/log.md", (t) => `${t}\n${value}\n`),
+        { variant: "full", where: "t" },
+      );
+      expect(errs.join("\n")).toMatch(
+        new RegExp(
+          `t: scan-secrets: skills/espn-retro/references/log\\.md:\\d+ {2}${rule.replace(/[[\]]/g, "\\$&")}`,
+        ),
+      );
+      for (const e of errs) expect(e).not.toContain(value);
+    },
+  );
+
+  it("an identifier in a file's path — named by the entry's number, never the path (pathFindings)", () => {
+    const id = String(1000 + (randomBytes(2).readUInt16BE() % 9000));
+    const errs = validateBundle(
+      withFile(GOOD.full, `skills/espn-weekly/references/league_id${id}.md`, "x\n"),
+      { variant: "full", where: "t" },
+    );
+    expect(errs).toHaveLength(1);
+    expect(errs[0]).toMatch(
+      /^t: the path of scanned entry #\d+ \(path not printed\) {2}\[espn-league-id\]$/,
+    );
+    expect(errs[0]).not.toContain(id);
+  });
+
   it("bytes that are not UTF-8 text, and a path a client could misread", () => {
     expect(
       v(
@@ -683,11 +885,17 @@ describe("validateBundle — each rule fails on a crafted bad bundle", () => {
 /** The central directory of a zip, parsed here independently of readZip. */
 interface Raw {
   name: string;
+  madeBy: number;
+  needed: number;
   method: number;
   flags: number;
+  time: number;
+  date: number;
   crc: number;
   csize: number;
   usize: number;
+  extra: number;
+  comment: number;
   offset: number;
   attr: number;
 }
@@ -705,11 +913,17 @@ function centralDirectory(zip: Buffer): Raw[] {
     const n = zip.readUInt16LE(p + 28);
     out.push({
       name: zip.subarray(p + 46, p + 46 + n).toString("latin1"),
+      madeBy: zip.readUInt16LE(p + 4),
+      needed: zip.readUInt16LE(p + 6),
       flags: zip.readUInt16LE(p + 8),
       method: zip.readUInt16LE(p + 10),
+      time: zip.readUInt16LE(p + 12),
+      date: zip.readUInt16LE(p + 14),
       crc: zip.readUInt32LE(p + 16),
       csize: zip.readUInt32LE(p + 20),
       usize: zip.readUInt32LE(p + 24),
+      extra: zip.readUInt16LE(p + 30),
+      comment: zip.readUInt16LE(p + 32),
       attr: zip.readUInt32LE(p + 38),
       offset: zip.readUInt32LE(p + 42),
     });
@@ -717,6 +931,102 @@ function centralDirectory(zip: Buffer): Raw[] {
   }
   expect(p).toBe(end);
   return out;
+}
+
+/** One entry of a zip built here field by field, independently of writeZip. Each field defaults
+ *  to what writeZip writes, so a case overrides only what it crafts. */
+interface Craft {
+  name: string | Buffer;
+  /** what the entry holds */
+  data?: Buffer;
+  /** the bytes as stored, when they are not `data` (a DEFLATE stream) */
+  stored?: Buffer;
+  method?: number;
+  /** the declared size, when it is not `data`'s */
+  usize?: number;
+  crc?: number;
+  flags?: number;
+  madeBy?: number;
+  needed?: number;
+  time?: number;
+  date?: number;
+  attr?: number;
+  disk?: number;
+  internal?: number;
+  extra?: Buffer;
+  comment?: Buffer;
+  localExtra?: Buffer;
+  /** a central record with no local record of its own, pointing at `lho` */
+  noLocal?: boolean;
+  lho?: number;
+}
+const FILE_ATTR = 0o100644 * 0x10000;
+const DIR_ATTR = 0o040755 * 0x10000 + 0x10;
+function craftZip(
+  entries: Craft[],
+  opts: { order?: number[]; comment?: Buffer; disk?: number } = {},
+): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const e of entries) {
+    const name = typeof e.name === "string" ? Buffer.from(e.name, "latin1") : e.name;
+    const dir = name.at(-1) === 0x2f;
+    const data = e.data ?? Buffer.alloc(0);
+    const stored = e.stored ?? data;
+    const crc = e.crc ?? (dir ? 0 : crc32(data));
+    const usize = e.usize ?? data.length;
+    const lx = e.localExtra ?? Buffer.alloc(0);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(e.needed ?? 20, 4);
+    local.writeUInt16LE(e.flags ?? 0, 6);
+    local.writeUInt16LE(e.method ?? 0, 8);
+    local.writeUInt16LE(e.time ?? 0, 10);
+    local.writeUInt16LE(e.date ?? 0x21, 12);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(stored.length, 18);
+    local.writeUInt32LE(usize, 22);
+    local.writeUInt16LE(name.length, 26);
+    local.writeUInt16LE(lx.length, 28);
+    const x = e.extra ?? Buffer.alloc(0);
+    const c = e.comment ?? Buffer.alloc(0);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(e.madeBy ?? 0x0314, 4);
+    central.writeUInt16LE(e.needed ?? 20, 6);
+    central.writeUInt16LE(e.flags ?? 0, 8);
+    central.writeUInt16LE(e.method ?? 0, 10);
+    central.writeUInt16LE(e.time ?? 0, 12);
+    central.writeUInt16LE(e.date ?? 0x21, 14);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(stored.length, 20);
+    central.writeUInt32LE(usize, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt16LE(x.length, 30);
+    central.writeUInt16LE(c.length, 32);
+    central.writeUInt16LE(e.disk ?? 0, 34);
+    central.writeUInt16LE(e.internal ?? 0, 36);
+    central.writeUInt32LE(e.attr ?? (dir ? DIR_ATTR : FILE_ATTR), 38);
+    central.writeUInt32LE(e.lho ?? offset, 42);
+    centrals.push(Buffer.concat([central, name, x, c]));
+    if (e.noLocal === true) continue;
+    locals.push(local, name, lx, stored);
+    offset += 30 + name.length + lx.length + stored.length;
+  }
+  const order = opts.order ?? entries.map((_, i) => i);
+  const directory = Buffer.concat(order.map((i) => centrals[i] ?? Buffer.alloc(0)));
+  const comment = opts.comment ?? Buffer.alloc(0);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(opts.disk ?? 0, 4);
+  end.writeUInt16LE(opts.disk ?? 0, 6);
+  end.writeUInt16LE(order.length, 8);
+  end.writeUInt16LE(order.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  end.writeUInt16LE(comment.length, 20);
+  return Buffer.concat([...locals, directory, end, comment]);
 }
 function entryBytes(zip: Buffer, e: Raw): Buffer {
   expect(zip.readUInt32LE(e.offset)).toBe(0x04034b50);
@@ -758,6 +1068,15 @@ describe("the zip writer and reader", () => {
         expect(e.attr >>> 16, e.name).toBe(0o040755);
         expect(e.attr & 0x10, e.name).toBe(0x10);
       }
+      // the fixed fields that make the same files give the same bytes: made by UNIX 2.0, needs 2.0,
+      // stamped 1980-01-01 00:00 (time 0, date 0x0021), no extra field, no comment — local ones too
+      expect([e.madeBy, e.needed, e.time, e.date, e.extra, e.comment], e.name).toEqual([
+        0x0314, 20, 0, 0x21, 0, 0,
+      ]);
+      expect(
+        [4, 10, 12, 28].map((at) => zip.readUInt16LE(e.offset + at)),
+        e.name,
+      ).toEqual([20, 0, 0x21, 0]);
     }
     // and the reader agrees
     const r = readZip(zip, "z");
@@ -917,7 +1236,10 @@ describe("the zip writer and reader", () => {
         zip.subarray(cdAt),
       ]);
       hidden.writeUInt32LE(cdAt + 6, hidden.length - 6);
-      expect(errs(hidden)).toMatch(/bytes outside any entry/);
+      expect(readZip(hidden, "z")).toEqual({
+        entries: [],
+        errors: ["z: bytes outside any entry before the central directory"],
+      });
     });
 
     it("bytes hidden between two entries", () => {
@@ -933,9 +1255,10 @@ describe("the zip writer and reader", () => {
       const yCentral = gap.indexOf("a/y.md", cdAt + 6, "latin1") - 46;
       gap.writeUInt32LE(y.offset + 6, yCentral + 42);
       gap.writeUInt32LE(cdAt + 6, gap.length - 6);
-      expect(errs(gap)).toMatch(
-        new RegExp(`bytes outside any entry at offset ${String(y.offset)}`),
-      );
+      expect(readZip(gap, "z")).toEqual({
+        entries: [],
+        errors: [`z: bytes outside any entry at offset ${String(y.offset)}`],
+      });
     });
 
     it("a name listed twice", () => {
@@ -946,6 +1269,206 @@ describe("the zip writer and reader", () => {
       const i = zip.indexOf("a/y.md", cdAt, "latin1");
       zip.write("x", i + 2, "latin1");
       expect(errs(zip)).toMatch(/entry "a\/x\.md": listed twice/);
+    });
+
+    // every byte the writer writes is fixed, so a crafted zip differs from its output only where a
+    // case says so — and the reader refuses each such field (the 2026-12-01 review, H3 and H5)
+    const plain: Craft[] = [
+      { name: "a/" },
+      { name: "a/x.md", data: Buffer.from("ab") },
+      { name: "a/y.md", data: Buffer.from("world") },
+    ];
+    const crafted = (i: number, over: Partial<Craft>, opts?: Parameters<typeof craftZip>[1]) =>
+      craftZip(
+        plain.map((e, j) => (j === i ? { ...e, ...over } : e)),
+        opts,
+      );
+
+    it("the crafted baseline is writeZip's own bytes, and reads clean", () => {
+      const zip = craftZip(plain);
+      expect(
+        zip.equals(
+          writeZip([
+            { name: "a/x.md", data: Buffer.from("ab") },
+            { name: "a/y.md", data: Buffer.from("world") },
+          ]),
+        ),
+      ).toBe(true);
+      expect(readZip(zip, "z")).toMatchObject({ errors: [] });
+    });
+
+    it.each([
+      [
+        "an archive comment",
+        craftZip(plain, { comment: Buffer.from("hidden payload") }),
+        /^z: an archive comment of 14 bytes/,
+      ],
+      [
+        "an extra field",
+        crafted(1, { extra: Buffer.from([0xfe, 0xca, 2, 0, 0x41, 0x42]) }),
+        /entry "a\/x\.md": an extra field of 6 bytes/,
+      ],
+      [
+        "an entry comment",
+        crafted(1, { comment: Buffer.from("hidden") }),
+        /entry "a\/x\.md": an entry comment of 6 bytes/,
+      ],
+      [
+        "a local extra field",
+        crafted(2, { localExtra: Buffer.from([0xfe, 0xca, 0, 0]) }),
+        /entry "a\/y\.md": a local extra field of 4 bytes/,
+      ],
+      [
+        "a symlink",
+        crafted(1, { attr: 0o120777 * 0x10000 }),
+        /entry "a\/x\.md": external attributes 0xa1ff0000/,
+      ],
+      [
+        "a setuid file",
+        crafted(1, { attr: 0o104755 * 0x10000 }),
+        /entry "a\/x\.md": external attributes 0x89ed0000/,
+      ],
+      [
+        "a directory marked a file",
+        crafted(0, { attr: FILE_ATTR }),
+        /entry "a\/": external attributes 0x81a40000/,
+      ],
+      [
+        "another maker",
+        crafted(1, { madeBy: 0x0014 }),
+        /entry "a\/x\.md": version made by 0x0014 \(the build writes 0x0314\)/,
+      ],
+      ["another version needed", crafted(1, { needed: 45 }), /entry "a\/x\.md": version needed 45/],
+      [
+        "another time stamp",
+        crafted(1, { time: 0x6000, date: 0x5a21 }),
+        /entry "a\/x\.md": a time stamp other than the build's fixed 1980-01-01 00:00/,
+      ],
+      ["a disk number", crafted(1, { disk: 1 }), /entry "a\/x\.md": a disk number other than 0/],
+      ["internal attributes", crafted(1, { internal: 1 }), /entry "a\/x\.md": internal attributes/],
+      [
+        "a directory entry with data",
+        crafted(0, { data: Buffer.from("x") }),
+        /entry "a\/": a directory entry with data/,
+      ],
+      [
+        "a name that is not printable ASCII",
+        crafted(1, { name: Buffer.from([0x61, 0x2f, 0xe9, 0x2e, 0x6d, 0x64]) }),
+        /z: entry 2: the name is not printable ASCII/,
+      ],
+      ["a multi-disk end record", craftZip(plain, { disk: 1 }), /^z: a multi-disk archive$/],
+    ])("a field the writer never writes: %s — refused, nothing returned", (_label, zip, want) => {
+      const r = readZip(zip, "z");
+      // one message, the field's own: the read stops before the record it skipped could leave a
+      // gap for the layout check to report as well
+      expect(r.errors).toHaveLength(1);
+      expect(r.errors.join("\n")).toMatch(want);
+      expect(r.entries).toEqual([]);
+    });
+
+    it.each([
+      ["version needed", 4, 45],
+      ["flags", 6, 0x0800],
+      ["time", 10, 0x6000],
+      ["date", 12, 0x5a21],
+    ])(
+      "a local header whose %s is not the build's, its central record unchanged",
+      (_l, at, value) => {
+        const zip = craftZip(plain);
+        zip.writeUInt16LE(value, 32 + at); // a/x.md's local header follows the 32 bytes of a/'s
+        expect(readZip(zip, "z").errors).toEqual([
+          'z: entry "a/x.md": the local header does not match the central directory',
+        ]);
+      },
+    );
+
+    it("an end record whose counts disagree, or whose directory does not end at it", () => {
+      const counts = craftZip(plain);
+      counts.writeUInt16LE(2, counts.length - 14); // this disk's count, not the total
+      expect(errs(counts)).toMatch(/^z: a multi-disk archive$/);
+      const short = craftZip(plain);
+      short.writeUInt32LE(short.readUInt32LE(short.length - 10) - 1, short.length - 10);
+      expect(errs(short)).toMatch(
+        /^z: the central directory does not end where the end record says$/,
+      );
+    });
+
+    it("an entry that inflates past its declared size (inflation is bounded by it)", () => {
+      const data = Buffer.from("fantasy ".repeat(100));
+      const zip = crafted(2, {
+        data,
+        stored: deflateRawSync(data),
+        method: 8,
+        usize: 100,
+        crc: crc32(data.subarray(0, 100)),
+      });
+      expect(errs(zip)).toMatch(
+        /entry "a\/y\.md": does not inflate \(or inflates past its stated size\)/,
+      );
+    });
+
+    // A planted zip cannot make the reader inflate and hold more than the upload takes: what the
+    // entries declare is summed and counted, and duplicate or overlapping records refused, before a
+    // byte is inflated. Each stream below is corrupt, so "does not inflate" would mean it was read.
+    const corrupt = { stored: Buffer.alloc(16, 0xff), method: 8 } as const;
+
+    it("declared sizes past the limit, before a byte is inflated (limits injected; the default is 200 MB)", () => {
+      const zip = craftZip([
+        { name: "a/" },
+        { name: "a/x.md", ...corrupt, usize: 600, crc: 1 },
+        { name: "a/y.md", ...corrupt, usize: 600, crc: 2 },
+      ]);
+      const over = readZip(zip, "z", { files: MAX_FILES, bytes: 1000 });
+      expect(over.errors).toEqual([
+        "z: its entries declare 1200 bytes (the upload's limit is 1000 bytes); nothing was inflated",
+      ]);
+      // within the limit, the same entries are inflated, and fail
+      expect(readZip(zip, "z", { files: MAX_FILES, bytes: 2000 }).errors.join("\n")).toMatch(
+        /does not inflate/,
+      );
+      // the real limit by default
+      const huge = craftZip([{ name: "a/x.md", ...corrupt, usize: MAX_BYTES + 1, crc: 1 }]);
+      expect(readZip(huge, "z").errors).toEqual([
+        `z: its entries declare ${String(MAX_BYTES + 1)} bytes (the upload's limit is ${String(MAX_BYTES)} bytes); nothing was inflated`,
+      ]);
+    });
+
+    it("more files than the limit, before a byte is inflated", () => {
+      const zip = craftZip([
+        { name: "a/" },
+        { name: "a/x.md", ...corrupt, usize: 10, crc: 1 },
+        { name: "a/y.md", ...corrupt, usize: 10, crc: 2 },
+        { name: "a/z.md", ...corrupt, usize: 10, crc: 3 },
+      ]);
+      expect(readZip(zip, "z", { files: 2, bytes: MAX_BYTES }).errors).toEqual([
+        "z: 3 files (the upload's limit is 2)",
+      ]);
+    });
+
+    it("one entry listed sixteen times: refused on its central directory alone, before it is inflated even once", () => {
+      const zip = craftZip(
+        [{ name: "a/" }, { name: "a/x.md", ...corrupt, usize: 1 << 20, crc: 1 }],
+        { order: [0, ...Array<number>(16).fill(1)] },
+      );
+      for (const limits of [undefined, { files: MAX_FILES, bytes: 1000 }]) {
+        // a central directory with a problem is read no further: not even its sizes are summed
+        const r = readZip(zip, "z", limits);
+        expect(r.errors).toHaveLength(15);
+        for (const e of r.errors) expect(e).toBe('z: entry "a/x.md": listed twice');
+        expect(r.entries).toEqual([]);
+      }
+    });
+
+    it("an entry whose record lies inside another's data (an overlapping zip bomb)", () => {
+      const inner: Craft = { name: "a/y.md", data: Buffer.from("hello") };
+      const innerLocal = craftZip([inner]).subarray(0, 30 + 6 + 5);
+      const zip = craftZip([
+        { name: "a/x.md", data: innerLocal },
+        { ...inner, noLocal: true, lho: 30 + 6 },
+      ]);
+      const r = readZip(zip, "z");
+      expect(r.errors).toEqual(["z: entries overlap at offset 36"]);
+      expect(r.entries).toEqual([]);
     });
   });
 
@@ -1074,16 +1597,101 @@ describe("build and --check on disk", () => {
     );
     mkdirSync(path.join(tree, "bin"));
     mkdirSync(path.join(tree, "skills/espn-retro/evals"));
+    mkdirSync(path.join(tree, "hooks"));
     const errs = checkChatPlugin({ root: t.root, out }).errors.join("\n");
     expect(errs).toMatch(/weekly-link\.md: symlinks are not allowed/);
     expect(errs).toMatch(/a top-level bin\/ blocks the upload/);
     expect(errs).toMatch(/no evals\/ in the chat plugin/);
+    expect(errs).toMatch(/espn-fantasy-football: hooks\/: an empty directory/);
     const zipPath = path.join(out, ZIP_NAMES.short);
     const zip = readFileSync(zipPath);
     writeFileSync(zipPath, zip.subarray(0, zip.length - 3));
     expect(checkChatPlugin({ root: t.root, out }).errors.join("\n")).toMatch(
       new RegExp(`${ZIP_NAMES.short.replaceAll(".", "\\.")}: no end-of-central-directory record`),
     );
+  });
+
+  it("--check skips the files Finder leaves in the folder, and nothing else", () => {
+    const t = fresh();
+    const out = t.p("dist/chat-plugin");
+    expect(buildChatPlugin({ root: t.root, out }).errors).toEqual([]);
+    const tree = path.join(out, CHAT_PLUGIN_NAME);
+    const finder = Buffer.from([0, 0, 0, 1, 0x42, 0x75, 0x64, 0x31]);
+    for (const f of [".DS_Store", "skills/.DS_Store", "skills/espn-weekly/._SKILL.md"])
+      writeFileSync(path.join(tree, f), finder);
+    expect(checkChatPlugin({ root: t.root, out }).errors).toEqual([]);
+    // only Finder's regular files: a symlink by that name, or any other stray file, still fails
+    symlinkSync(t.p("package.json"), path.join(tree, "skills/espn-retro/.DS_Store"));
+    writeFileSync(path.join(tree, "skills/espn-retro/notes.txt"), "x\n");
+    const errs = checkChatPlugin({ root: t.root, out }).errors.join("\n");
+    expect(errs).toMatch(/skills\/espn-retro\/\.DS_Store: symlinks are not allowed/);
+    expect(errs).toMatch(/skills\/espn-retro\/notes\.txt: unexpected file/);
+  });
+
+  it("--check holds each zip to the upload's limits (injected): one over the size is not even read", () => {
+    const t = fresh();
+    const out = t.p("dist/chat-plugin");
+    expect(buildChatPlugin({ root: t.root, out }).errors).toEqual([]);
+    const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const size = (z: string) => statSync(path.join(out, z)).size;
+    expect(size(ZIP_NAMES.short)).toBeLessThan(size(ZIP_NAMES.full)); // shorter descriptions
+    const limit = size(ZIP_NAMES.full) - 1;
+    const tight = checkChatPlugin({
+      root: t.root,
+      out,
+      limits: { files: MAX_FILES, bytes: limit },
+    }).errors.join("\n");
+    expect(tight).toMatch(
+      new RegExp(
+        `${esc(ZIP_NAMES.full)}: ${String(limit + 1)} bytes \\(the upload's limit is ${String(limit)} bytes\\); not read`,
+      ),
+    );
+    // the short zip fits, so it is read — and refused on what its entries declare, before inflating
+    expect(tight).toMatch(
+      new RegExp(
+        `${esc(ZIP_NAMES.short)}: its entries declare \\d+ bytes \\(the upload's limit is ${String(limit)} bytes\\); nothing was inflated`,
+      ),
+    );
+    const few = checkChatPlugin({ root: t.root, out, limits: { files: 10, bytes: MAX_BYTES } });
+    for (const z of Object.values(ZIP_NAMES))
+      expect(few.errors.join("\n")).toMatch(
+        new RegExp(`${esc(z)}: \\d+ files \\(the upload's limit is 10\\)`),
+      );
+    // and the real limits pass the real build
+    expect(checkChatPlugin({ root: t.root, out }).errors).toEqual([]);
+  });
+
+  it("--check refuses a zip that carries an empty directory, though every file in it is current", () => {
+    const t = fresh();
+    const out = t.p("dist/chat-plugin");
+    expect(buildChatPlugin({ root: t.root, out }).errors).toEqual([]);
+    const zipPath = path.join(out, ZIP_NAMES.full);
+    const r = readZip(readFileSync(zipPath), "z");
+    expect(r.errors).toEqual([]);
+    // the same files, stored, plus a directory entry the build never writes
+    writeFileSync(
+      zipPath,
+      craftZip([
+        ...r.entries.map((e) => ({ name: e.name, data: e.data })),
+        { name: `${CHAT_PLUGIN_NAME}/agents/` },
+      ]),
+    );
+    expect(checkChatPlugin({ root: t.root, out }).errors).toEqual([
+      `dist/chat-plugin/${ZIP_NAMES.full}: agents/: an empty directory — the build writes none (no file of the bundle sits in it)`,
+    ]);
+  });
+
+  it("--check reports a zip that is not a regular file, and a tree that is not a directory", () => {
+    const t = fresh();
+    const out = t.p("dist/chat-plugin");
+    expect(buildChatPlugin({ root: t.root, out }).errors).toEqual([]);
+    rmSync(path.join(out, ZIP_NAMES.short));
+    mkdirSync(path.join(out, ZIP_NAMES.short));
+    rmSync(path.join(out, CHAT_PLUGIN_NAME), { recursive: true });
+    writeFileSync(path.join(out, CHAT_PLUGIN_NAME), "x\n");
+    const errs = checkChatPlugin({ root: t.root, out }).errors.join("\n");
+    expect(errs).toContain(`${ZIP_NAMES.short}: not a regular file`);
+    expect(errs).toContain(`dist/chat-plugin/${CHAT_PLUGIN_NAME}: not a directory`);
   });
 
   it("--check writes nothing and reports what is missing", () => {

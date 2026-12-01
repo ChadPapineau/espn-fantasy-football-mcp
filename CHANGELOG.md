@@ -26,11 +26,13 @@ on both models: B11 Lane 2 and B15 pass (`docs/evals/stage-c-plugin-eval.md`; `d
   and string metadata values; the manifest carries the plugin's name, so the copy synced back into
   Claude Code yields to the plugin there, and no server or options, since the chat ignores a plugin's
   server and keeps `eff print-config --client desktop`'s entry. The zips are written in pure Node;
-  `--check` validates the folder and both zips (spec keys, names, description caps, links and
-  `references/` pointers, Skill references, identifiers, the upload's limits, the zip layout and
-  every CRC) and that they are what `skills/` builds now. The build never writes `skills/`, and
-  `dist/chat-plugin` is excluded from the package. The README's Desktop note is corrected: the Code
-  tab also loads `claude_desktop_config.json`'s servers, so beside the plugin a Claude Code deny rule,
+  `--check` validates the folder (Finder's `.DS_Store` files aside) and both zips (spec keys, names,
+  description caps, links in every Markdown and HTML form, paths that leave a Skill's folder and
+  `references/` pointers, Skill references in any form, identifiers, the upload's limits — held
+  before anything is inflated — and every field of the zip layout, every CRC) and that they are
+  what `skills/` builds now. The build never writes `skills/`, and `dist/chat-plugin` is excluded
+  from the package. The README's Desktop note is corrected: the Code tab also loads
+  `claude_desktop_config.json`'s servers, so beside the plugin a Claude Code deny rule,
   `mcp__espn-fantasy-football__*`, hides the chat entry's duplicate tools there.
 - **E5's budget room is held (the §R16 gate's open question 11, in §R17's fix round;
   `docs/plan/changelog.md` §R17).** `tests/mcp/waivers-budget-room.test.ts` makes ten real
