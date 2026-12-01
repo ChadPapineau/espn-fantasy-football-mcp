@@ -20,14 +20,15 @@ on both models: B11 Lane 2 and B15 pass (`docs/evals/stage-c-plugin-eval.md`; `d
   zips to upload in Customize > Plugins, `espn-fantasy-football-chat.zip` (each Skill's description
   followed by its `when_to_use` triggers, within 1,024 characters) and
   `espn-fantasy-football-chat-short.zip` (a reviewed description of at most 200 characters per
-  Skill, for an upload that enforces the Help Center's cap), each holding the one folder
+  Skill, in plain ASCII so a count of bytes agrees, for an upload that enforces the Help Center's
+  cap), each holding the one folder
   `espn-fantasy-football/`, and that folder unzipped. Each Skill is the copy-install form
   (`espn-<name>`, references included, no evals) with only the Agent Skills spec's frontmatter keys
   and string metadata values; the manifest carries the plugin's name, so the copy synced back into
   Claude Code yields to the plugin there, and no server or options, since the chat ignores a plugin's
   server and keeps `eff print-config --client desktop`'s entry. The zips are written in pure Node;
   `--check` validates the folder (Finder's `.DS_Store` files aside) and both zips (spec keys, names,
-  description caps, links in every Markdown and HTML form, paths that leave a Skill's folder and
+  description caps in characters and in UTF-8 bytes, links in every Markdown and HTML form, paths that leave a Skill's folder and
   `references/` pointers, Skill references in any form, identifiers, the upload's limits — held
   before anything is inflated — and every field of the zip layout, every CRC) and that they are
   what `skills/` builds now. The build never writes `skills/`, and `dist/chat-plugin` is excluded
