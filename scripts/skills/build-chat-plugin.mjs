@@ -7,7 +7,7 @@
 // `eff print-config --client desktop` prints. This writes, under dist/chat-plugin/:
 //   espn-fantasy-football/                the full variant as a tree, to inspect
 //   espn-fantasy-football-chat.zip        each description + " Use when the user asks: " + when_to_use
-//   espn-fantasy-football-chat-short.zip  each description from the reviewed ≤ 200-character table
+//   espn-fantasy-football-chat-short.zip  each description from the reviewed table (≤ 200, plain ASCII)
 // each zip holding that one top-level directory: .claude-plugin/plugin.json (no userConfig, no
 // mcpServers, no .mcp.json) and skills/espn-<name>/, build-skills' copy-install form of every Skill
 // (cross-Skill references renamed espn-<name>, references copied, no evals/) with the Agent Skills
@@ -71,6 +71,8 @@ export const ZIP_NAMES = Object.freeze({
 /**
  * Description caps: 1,024 characters per the Agent Skills spec and the claude.com docs; the Help
  * Center says 200, so the short variant fits that too (which one the upload enforces is unresolved).
+ * Whether it counts characters or UTF-8 bytes is unknown as well, so a description must fit its cap
+ * in both (bytes are never fewer than characters or UTF-16 units, so that covers every count).
  */
 export const DESCRIPTION_CAPS = Object.freeze({ full: 1024, short: 200 });
 /** The upload's limits: 5,000 files and 200 MB. */
@@ -98,8 +100,8 @@ const PACKAGE_NAME = "espn-fantasy-football-mcp";
 export const USE_WHEN = " Use when the user asks: ";
 
 /**
- * The short variant's descriptions — reviewed by hand, one per Skill: ≤ 200 characters, third
- * person, "in the user's ESPN league", the core use first, then the Skill's distinctive
+ * The short variant's descriptions — reviewed by hand, one per Skill: ≤ 200 characters in plain
+ * ASCII (so ≤ 200 UTF-8 bytes too: an em dash alone is 3 bytes), third person, "in the user's ESPN league", the core use first, then the Skill's distinctive
  * when_to_use triggers — every one an eval positive leans on — and the boundaries the full
  * descriptions draw (weekly the whole plan; start-sit the lineup; stream-kdef K and D/ST; waivers
  * the other adds and the drop for an add; injury-cascade an absence's consequences; news-check a
@@ -115,29 +117,29 @@ export const SHORT_DESCRIPTIONS = Object.freeze({
   apply:
     "Gives the exact ESPN clicks for a change already agreed in the user's ESPN league when the user asks to apply, do it, make the move, go ahead, place the claim, send the offer or put him in IR.",
   "injury-cascade":
-    "Analyses an NFL injury in the user's ESPN league — a player hurt, suspended, broken or out for weeks: what changes for the team, who benefits, the next man up and who to grab.",
+    "Analyses an NFL injury in the user's ESPN league: a player hurt, suspended, broken or out for weeks; what changes for the team, who benefits, the next man up and who to grab.",
   "news-check":
-    "Checks if what the user heard is true in the user's ESPN league — a tweet, beat writer, rumor or what ESPN's outlook says — vs usage, snap share and numbers; what it logged, if a role still holds.",
+    "Checks if what the user heard is true in the user's ESPN league (a tweet, beat writer, rumor or what ESPN's outlook says) vs usage, snap share and numbers; what it logged, if a role still holds.",
   onboard:
-    "Sets up and connects this assistant in the user's ESPN league — which team is the user's, the rules, settings changes, if scoring is right, trust in the numbers, how seeding works by record or points.",
+    "Sets up and connects this assistant in the user's ESPN league: which team is the user's, the rules, settings changes, if scoring is right, trust in the numbers, how seeding works by record or points.",
   retro:
-    "Reviews how last week's advice did in the user's ESPN league — a recap of the calls and picks made, whether they were right or ESPN was, the regret and the calibration.",
+    "Reviews how last week's advice did in the user's ESPN league: a recap of the calls and picks made, whether they were right or ESPN was, the regret and the calibration.",
   "roster-audit":
-    "Rates the roster rest of season in the user's ESPN league — what to do with IR spots, who's IR eligible or droppable (not for an add), a handcuff, stash or backup QB, an invalid roster, why adds fail.",
+    "Rates the roster rest of season in the user's ESPN league: what to do with IR spots, who's IR eligible or droppable (not for an add), a handcuff, stash or backup QB, an invalid roster, why adds fail.",
   "schedule-plan":
-    "Plans ahead for byes and the playoffs in the user's ESPN league — how to cover a bye week, the playoff schedule, odds and seed, a first-round bye, wins or points, weeks 15-17, whether to coast.",
+    "Plans ahead for byes and the playoffs in the user's ESPN league: how to cover a bye week, the playoff schedule, odds and seed, a first-round bye, wins or points, weeks 15-17, whether to coast.",
   "session-check":
-    "Fixes the ESPN session in the user's ESPN league — the assistant stopped working, can't see the team, 401s, rejected or old cookies, a valid session, eff setup or pasting its output, an ESPN API key.",
+    "Fixes the ESPN session in the user's ESPN league: the assistant stopped working, can't see the team, 401s, rejected or old cookies, a valid session, eff setup or pasting its output, an ESPN API key.",
   "start-sit":
-    "Decides who to start, sit, bench or flex in the user's ESPN league — whether the lineup is right, Questionable or inactive players, late scratches, ceiling plays, what can still change, live odds.",
+    "Decides who to start, sit, bench or flex in the user's ESPN league: whether the lineup is right, Questionable or inactive players, late scratches, ceiling plays, what can still change, live odds.",
   "stream-kdef":
-    "Chooses the best kicker or defense (D/ST) to pick up, stream or hold in the user's ESPN league — which K or DST, a better one on the wire, using implied totals, weather and the league's scoring.",
+    "Chooses the best kicker or defense (D/ST) to pick up, stream or hold in the user's ESPN league: which K or DST, a better one on the wire, using implied totals, weather and the league's scoring.",
   trade:
-    "Evaluates a trade in the user's ESPN league — whether an offer is fair, a 2-for-1 deal, buy-low and sell-high targets, who to trade with, a counter-offer and the trade deadline.",
+    "Evaluates a trade in the user's ESPN league: whether an offer is fair, a 2-for-1 deal, buy-low and sell-high targets, who to trade with, a counter-offer and the trade deadline.",
   waivers:
-    "Ranks waiver claims and free agents in the user's ESPN league — who to pick up, a claim worth the waiver spot or priority, the drop for an add, who can clear, the scramble list, FAAB, work the wire.",
+    "Ranks waiver claims and free agents in the user's ESPN league: who to pick up, a claim worth the waiver spot or priority, the drop for an add, who can clear, the scramble list, FAAB, work the wire.",
   weekly:
-    "Builds the weekly game plan in the user's ESPN league — a briefing or prep for the week, the moves for this week, what happened in the league, a weekly check-in once waivers cleared.",
+    "Builds the weekly game plan in the user's ESPN league: a briefing or prep for the week, the moves for this week, what happened in the league, a weekly check-in once waivers cleared.",
 });
 
 /** A spec name: 1-64 lowercase letters, digits and single hyphens, no hyphen at either end. */
@@ -413,10 +415,15 @@ function frontmatterProblems(text, dir, variant) {
   if (typeof d !== "string" || d.trim() === "") out.push("description is required");
   else {
     const n = [...d].length;
+    const bytes = Buffer.byteLength(d, "utf8");
     const cap = DESCRIPTION_CAPS[variant];
     if (n > cap)
       out.push(
         `description is ${String(n)} characters (the ${variant} variant's cap is ${String(cap)})`,
+      );
+    else if (bytes > cap)
+      out.push(
+        `description is ${String(bytes)} UTF-8 bytes (the ${variant} variant's cap is ${String(cap)}, and the upload may count bytes)`,
       );
     if (XML_TAG_RE.test(d)) out.push("description may not contain XML tags");
     if (!d.includes(PLATFORM_PHRASE)) out.push(`description must contain "${PLATFORM_PHRASE}"`);

@@ -230,6 +230,7 @@ describe("the transform (the copy-install form, spec-only frontmatter, two varia
       );
       expect(parseFrontmatter(str(GOOD.full.get(skillMd(s)))).data.description, s).toBe(want);
       expect(chars(want), s).toBeLessThanOrEqual(DESCRIPTION_CAPS.full);
+      expect(Buffer.byteLength(want, "utf8"), s).toBeLessThanOrEqual(DESCRIPTION_CAPS.full);
     }
     expect(fullDescription("Does X.", "a, b.")).toBe("Does X. Use when the user asks: a, b.");
   });
@@ -327,10 +328,14 @@ describe("the transform (the copy-install form, spec-only frontmatter, two varia
 });
 
 describe("the short descriptions (the reviewed table)", () => {
-  it("one per Skill, each ≤ 200 characters, third person, in the user's ESPN league, no XML", () => {
+  it("one per Skill, each ≤ 200 characters of plain ASCII, third person, in the user's ESPN league, no XML", () => {
     expect(Object.keys(SHORT_DESCRIPTIONS).sort()).toEqual([...SKILLS]);
     for (const [s, d] of Object.entries(SHORT_DESCRIPTIONS)) {
       expect(chars(d), s).toBeLessThanOrEqual(DESCRIPTION_CAPS.short);
+      // plain printable ASCII, so characters, UTF-16 units and UTF-8 bytes agree: which one the
+      // upload counts is unknown (an em dash alone is 3 bytes)
+      expect(d, s).toMatch(/^[\x20-\x7e]+$/);
+      expect(Buffer.byteLength(d, "utf8"), s).toBeLessThanOrEqual(DESCRIPTION_CAPS.short);
       expect(d, s).toContain(PLATFORM_PHRASE);
       expect(d, s).not.toMatch(THIRD_PERSON_RE);
       expect(d, s).not.toMatch(/<\/?[A-Za-z]/);
@@ -535,6 +540,23 @@ describe("validateBundle — each rule fails on a crafted bad bundle", () => {
     );
     const at200 = at201.slice(1);
     expect(v(withDescription(GOOD.short, "weekly", JSON.stringify(at200)), "short")).toBe("");
+    // within the cap in characters but not in UTF-8 bytes (an em dash is 3): refused, since the
+    // upload may count bytes; one at exactly 200 bytes passes
+    const dashes = `${"—".repeat(5)}${"y".repeat(200 - 5 - PLATFORM_PHRASE.length - 1)} ${PLATFORM_PHRASE}`;
+    expect(chars(dashes)).toBe(200);
+    expect(Buffer.byteLength(dashes, "utf8")).toBe(210);
+    expect(v(withDescription(GOOD.short, "weekly", JSON.stringify(dashes)), "short")).toMatch(
+      /description is 210 UTF-8 bytes \(the short variant's cap is 200, and the upload may count bytes\)/,
+    );
+    const at200bytes = `—${"y".repeat(200 - 3 - PLATFORM_PHRASE.length - 1)} ${PLATFORM_PHRASE}`;
+    expect(Buffer.byteLength(at200bytes, "utf8")).toBe(200);
+    expect(v(withDescription(GOOD.short, "weekly", JSON.stringify(at200bytes)), "short")).toBe("");
+    // the full cap counts bytes too
+    const fullDashes = `${"—".repeat(10)}${"z".repeat(1024 - 10 - PLATFORM_PHRASE.length - 1)} ${PLATFORM_PHRASE}`;
+    expect(chars(fullDashes)).toBe(1024);
+    expect(v(withDescription(GOOD.full, "weekly", JSON.stringify(fullDashes)))).toMatch(
+      /description is 1044 UTF-8 bytes \(the full variant's cap is 1024, and the upload may count bytes\)/,
+    );
     expect(
       v(withDescription(GOOD.full, "weekly", JSON.stringify(`<b>Plans</b> ${PLATFORM_PHRASE}`))),
     ).toMatch(/description may not contain XML tags/);
