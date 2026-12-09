@@ -8,6 +8,26 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
 
 ## [Unreleased]
 
+### Changed
+
+- **The roster Skills play the long game** (owner's request after the 2026-12-09 briefing that said
+  moves barely mattered because the bye was clinched). Two new shared references,
+  `skills/_shared/references/long-game.md` and `usage-signals.md`, linked from `weekly`, `waivers`,
+  `roster-audit` and `schedule-plan`: every add, drop, start and claim is judged over all remaining
+  weeks through the playoffs, weighted by P(alive) and by confidence that far out; a five-part drop
+  test (remaining-weeks value, injury insurance, week-specific fit, chance he is gone when needed,
+  depth of the free pool) that prefers dropping from deep positions (D/ST, K, a second TE) over thin
+  ones (RB); bench spots and waiver priority as scarce assets (a free-agent add costs no priority);
+  the standing sets the target (a clinched team's target is weeks 16–17, never "this week does not
+  matter"). The coverage rule: waiver analysis runs one position per call (at most three), `warnings[]`
+  is read first, and a truncated list or a "no claim" result never covers a position the tool did not
+  evaluate (the tool reads one page of the pool when given several). `weekly` names the weakest
+  starting slot unprompted, runs the roster-audit view and prints a short Playoff outlook block.
+  `xfp_gap` is read by its sign (negative: scored above usage, a regression risk), with quarterback
+  change, target split, rival need and queue position as required checks and tool output labelled
+  apart from the Skill's reading. Skill text only; no `src/` change. By R21-1 a Skill change waits
+  for the batched Lane 2 round.
+
 ## [0.1.0] - 2026-12-09
 
 The first tagged release (ruling R21-2, `docs/plan/changelog.md` §R21). It is the whole read-only
