@@ -50,7 +50,12 @@ export interface OutputNeutralGolden {
   readonly matchup_domain: Record<string, string>;
 }
 
-export const sha256 = (s: string): string => createHash("sha256").update(s, "utf8").digest("hex");
+/**
+ * `sha256:<hex>`: the prefix keeps a digest stored under a key like `espn_check_auth` from reading
+ * as a credential to gitleaks' generic-api-key rule (its value class has no `:`).
+ */
+export const sha256 = (s: string): string =>
+  `sha256:${createHash("sha256").update(s, "utf8").digest("hex")}`;
 
 /**
  * The keys whose values depend on the wall clock or a random id — masked before hashing
