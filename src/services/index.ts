@@ -685,6 +685,7 @@ export function buildServices(args: BuildServicesArgs): Wiring {
     ...(fixture ? { spikeNonce: randomBytes(6).toString("hex") } : {}),
     ...(deadlineOff ? { cpuDeadlineMs: null } : {}),
     weatherSource: config.weatherSource,
+    espnZeroQ: config.espnZeroQ,
     tuned: loadTunedOverrides(config.configDir, logger),
     writesRequested: config.writesRequested,
     writeGates: { allHold: false, firstFailing: gates.firstFailing ?? "module_not_built" },

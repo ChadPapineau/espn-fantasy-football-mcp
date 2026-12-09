@@ -1,5 +1,5 @@
 {
-  "$comment": "Changelog §R21, R21-1: sha256 of the served bytes an output-neutral src/ change must keep — tools/list per tool (core, full), the prompts, resources and resource-template lists and every listed resource's contents (core, full), espn_analyze_matchup whole fixture results (every content block, structuredContent and isError; as_of, fetched_at and request_id masked) and E3 pre/live domain outcomes. Written by tests/golden/freeze-output-neutral.ts from the committed code; compared by tests/golden/output-neutral.test.ts. Re-freeze only with a change that is meant to alter the served output (it re-opens Lane 2).",
+  "$comment": "Changelog §R21, R21-1: sha256 of the served bytes an output-neutral src/ change must keep — tools/list per tool (core, full), the prompts, resources and resource-template lists and every listed resource's contents (core, full), espn_analyze_matchup whole fixture results (every content block, structuredContent and isError; as_of, fetched_at and request_id masked), E3 pre/live domain outcomes and (roadmap C12) the E1-fed tool results with the nflverse fixtures published — espn_project_players and espn_analyze_lineup (core, full); espn_analyze_matchup, espn_analyze_roster, espn_analyze_schedule and espn_analyze_waivers with value_source ensemble (full); and espn_get_roster (core, full) as a control E1 does not feed — with the datasets' age_s also masked. The C12 digests were computed by these helpers on a git-archive tree of 6280aae (before C12 changed src/). Written by tests/golden/freeze-output-neutral.ts from the committed code; compared by tests/golden/output-neutral.test.ts. Re-freeze only with a change that is meant to alter the served output (it re-opens Lane 2).",
   "tools_list": {
     "core": {
       "espn_get_league": "sha256:6783d7936db2622eb3b583c6477bcd65f80aaf2c1f213e16489e3a458bb9142c",
@@ -103,5 +103,30 @@
     "live normal": "sha256:c72ef7a6465c9c9bd15870cea9fa440c343d08c3f7858ced859b1269fb96f96e",
     "live mc banked": "sha256:c3504e08f426ccce3e0e7243677d7382e2e6bb561f1c9cea1fc307277ff60346",
     "live mc unread": "sha256:7397e871a79cebdbd01c6095bca47dbd25cb63fac1c2495abe945815032c2839"
+  },
+  "projection_calls": {
+    "core": {
+      "E1 fx-10h week": "sha256:2de797b4bcfaf252e55fc7677b74921822611cecf74746506902efdc6fce3991",
+      "E1 fx-10h ros": "sha256:b08992ecfc3cb9a385aa3bbe3657a88365f5141213b12fb4aadd14b7e133ed9a",
+      "E1 fx-10h questionable-late week": "sha256:a5a9ef4c08d45863742b38dac5d588db30c9fbe8de31fcb321da7030fbdd6b94",
+      "E1 league-a week": "sha256:f9699474c36c8caa4fc98d3edf03bc4a1a60fbe2061e41ee7fc4b761e7c5e848",
+      "E2 fx-10h": "sha256:d95d929df86b63e7052f5a9cf425433920a5d4fe1210ce94e2b822160eda7869",
+      "E2 fx-10h questionable-late": "sha256:646f38eaa64d0cc25c64ba9f4106e290f5ff2e31885f770dac983e473a995809",
+      "roster fx-10h week 5": "sha256:435cee62a2ec6692c966f156d6f1e33ad2ea225bb1c603900120b65a6bcf99e3"
+    },
+    "full": {
+      "E1 fx-10h week": "sha256:6417cec6997aa4863b415f7055e7c68795a467eacc246918e6ac4b1a973e7db7",
+      "E1 fx-10h ros": "sha256:b9819a168f3ce5a45ff5c058a55fbf275b70b3e5c953fa2b0347c0fe32d49b26",
+      "E1 fx-10h questionable-late week": "sha256:58f94b88cded348c00736f0354a7c6feab1bba7e4b2d8689469792454e23631a",
+      "E1 league-a week": "sha256:d92fd16e5ca9aa407072ef1061f2e850e613ad61aca02ac89b345353efa6beb0",
+      "E2 fx-10h": "sha256:23eb5ec6360e947391f15e4047c6928e07c9d9816483748ea9b63bf5a56ed211",
+      "E2 fx-10h questionable-late": "sha256:c88bdd7649172ad62a4b759b49faadbd0325cacbbfb0f8212ca96bb4f428fd85",
+      "roster fx-10h week 5": "sha256:435cee62a2ec6692c966f156d6f1e33ad2ea225bb1c603900120b65a6bcf99e3",
+      "E3 fx-10h pre mc": "sha256:afd237b00bff26aefae988bbb800bf45c48c2a14cf2411e149f98c079a2f2949",
+      "E3 fx-10h questionable-late pre mc": "sha256:aae3e732249a6095a12941eda9a0a4f886433ab15005b7f6d876c92146f38c49",
+      "P1 roster analysis fx-10h questionable-late": "sha256:a27c83d2078836ad7e38bb13c2db609f540b6f63cc9030395f9ddb930cc8db61",
+      "P1 schedule fx-10h questionable-late weeks 5-7": "sha256:870b6609065c171648f760d56506c8c90b0357af0aef6af06c487c736be2ec36",
+      "E9 waivers ensemble fx-10h questionable-late": "sha256:ba8d5724e9ff5f9b48153b5ec8f5e27e0e187eca47567ee6724f4c29c55c6cb3"
+    }
   }
 }

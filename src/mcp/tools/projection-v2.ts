@@ -41,6 +41,11 @@ import type {
   ProjectedWeek,
   ProjectionOutcome,
 } from "../../domain/analytics/index.js";
+import {
+  ESPN_ZERO_LATE,
+  ESPN_ZERO_NO_RATE,
+  ESPN_ZERO_OUT_LONGER,
+} from "../../domain/analytics/espn-zero.js";
 import { GAME_DAY_WINDOW_MS, type Projection } from "../../domain/analytics/types.js";
 import type { NflGame, PlayerWeekLine } from "../../domain/analytics/types.js";
 import type { Rng } from "../../domain/clock.js";
@@ -511,6 +516,17 @@ export async function runV2(
       team: e.team,
       games: gamesOf.get(e.gsis) ?? [],
       espn_mean: e.first.espn,
+      // roadmap C12 (EFF_ESPN_ZERO_Q=estimate): v1's decision, never v2's own (V2Target.espn_zero)
+      ...(e.first.espn_zero === undefined || e.first.kickoff_ms === null
+        ? {}
+        : {
+            espn_zero: {
+              r_espn: e.first.espn_zero.r_espn,
+              w_sum: e.first.espn_zero.w_sum,
+              kickoff_ms: e.first.kickoff_ms,
+              now_ms: e.first.espn_zero.now_ms,
+            },
+          }),
       availability: availabilityOf(
         e.s.p.injury_status,
         rep === null
@@ -566,6 +582,8 @@ export function skipAssumption(why: V2Skip): { text: string; revisit_trigger: st
 }
 
 const ASSUMPTIONS_MAX = 20;
+/** v1's texts for a week the C12 override kept at ESPN's 0 (mergeV2 drops them under a v2 mean > 0). */
+const ESPN_ZERO_KEPT = [ESPN_ZERO_NO_RATE, ESPN_ZERO_OUT_LONGER] as const;
 const DRIVERS_MAX = 20;
 
 /**
@@ -608,15 +626,34 @@ export function mergeV2(
     const pw0 = pp.projection.weeks[0];
     if (v2w === undefined || w0 === undefined || pw0 === undefined || detail.dist === null)
       return pp;
+    // roadmap C12: v2's own override (its numbers) replaces v1's; one v2 did not apply leaves none
+    const { espn_zero: v1Zero, ...w0rest } = w0;
+    const z = detail.espn_zero;
     const week0: ProjectedWeek = {
-      ...w0,
+      ...w0rest,
       dist: detail.dist,
       p_active: detail.p_active,
       p_active_basis: detail.p_active_basis,
       own: detail.own?.mean ?? w0.own,
       turnover_e: detail.turnover?.expected_points ?? 0,
+      ...(v1Zero === undefined || z === undefined
+        ? {}
+        : {
+            espn_zero: {
+              ...z,
+              now_ms: v1Zero.now_ms,
+              assumption_text: v1Zero.assumption_text,
+            },
+          }),
     };
     const seen = new Set<string>();
+    if (v1Zero !== undefined) {
+      seen.add(v1Zero.assumption_text);
+      if (z === undefined) seen.add(ESPN_ZERO_LATE.text);
+    } else if (detail.dist.mean > 0)
+      // v1 kept ESPN's 0 (no override) but v2 serves a positive mean (a tuned weight_espn below 1
+      // blends its own): v1's "kept at 0" text no longer describes the served week, so it is dropped
+      for (const a of ESPN_ZERO_KEPT) seen.add(a.text);
     const assumptions = [...proj.assumptions, ...pp.projection.assumptions]
       .filter((a) => {
         if (seen.has(a.text)) return false;
@@ -669,6 +706,30 @@ export const STORE_PER_TURN = 10;
  * readTrace reads only those (Stage C finding reclog-retro-forecasts-never-scored).
  */
 export const SERVED_DIST_KEY = "served_dist";
+
+/**
+ * The key a stored projection's trace marks a C12-overridden first week under (EFF_ESPN_ZERO_Q=
+ * estimate; store-only, never tool output): the retrospective finds those weeks by it to calibrate
+ * ESPN_ZERO_Q.odds_ratio (design C12 change 12). The trace is free-form JSON: no migration.
+ */
+export const ESPN_ZERO_TRACE_KEY = "espn_zero";
+
+/** The trace entry of an overridden week ({} otherwise, so every other row is stored as before). */
+function espnZeroTrace(w: ProjectedWeek): Readonly<Record<string, unknown>> {
+  const z = w.espn_zero;
+  if (z === undefined) return {};
+  return {
+    [ESPN_ZERO_TRACE_KEY]: {
+      p: z.p,
+      mu_active: z.mu_active,
+      mean: z.mean,
+      r_espn: z.r_espn,
+      w_sum: z.w_sum,
+      source: z.source,
+      decided_by_ms: z.decided_by_ms,
+    },
+  };
+}
 
 /**
  * Stores each projected player's FIRST-WEEK projection for the retrospective (plan 08 §5
@@ -735,7 +796,7 @@ export async function storeProjections(
               samples: [],
               p_active: w0.p_active,
               reported_mean: w0.dist.mean,
-              trace: { [SERVED_DIST_KEY]: w0.dist },
+              trace: { [SERVED_DIST_KEY]: w0.dist, ...espnZeroTrace(w0) },
             }
           : {
               player_id: id,
@@ -754,6 +815,7 @@ export async function storeProjections(
                   ? {}
                   : (d.trace as unknown as Readonly<Record<string, unknown>>)),
                 [SERVED_DIST_KEY]: w0.dist,
+                ...espnZeroTrace(w0),
               },
             },
       );

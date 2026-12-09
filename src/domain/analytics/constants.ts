@@ -186,6 +186,39 @@ export const Z90 = 1.2815515655446004;
 /** z of the 75th percentile. */
 export const Z75 = 0.6744897501960817;
 
+/**
+ * Roadmap C12 (design C12 §2; espn-zero.ts): ESPN projects exactly 0 for a player it lists
+ * QUESTIONABLE / DAY_TO_DAY. Read only under EFF_ESPN_ZERO_Q=estimate (default `espn`: unused).
+ * `eps`: |ESPN's weekly value| at or below it reads as 0. `odds_ratio` [U]: ESPN's 0 multiplies the
+ * designation's odds of playing (0.71 → 0.49; Q|DNP 0.582 → 0.36; Q|FP 0.82 → 0.65) — nflverse
+ * cannot measure it; the retrospective will, once its stored trace marks these weeks. `p_min` [U]:
+ * the discounted P(active)'s floor. `active_haircut` [fit, Stage 1]: Σ points ÷ Σ EWM trailing
+ * rate over the 595 final-report Questionable player-weeks he played, 2023–2025 weeks 2–17 of the
+ * committed nflverse excerpt (0.89; each season 0.88–0.90; the unlisted control 1.01) —
+ * tests/backtest/q-active.test.ts, docs/evals/c12-espn-zero-q.md. `shrink_k` [U, Stage 1 evidence]: ESPN's
+ * rate's weight in the EWM weight-mass unit of the trailing rate (TRAILING: at most about 4.08, so
+ * k = 6 gives the trailing rate at most about 40 %). Over league-b's 184 recorded Questionable
+ * player-weeks he played, the MAE of h·μ_A is flat from k ≈ 6 (4.980) to its grid minimum at 12
+ * (4.972). That fit leans toward ESPN: its stand-in for r_espn is ESPN's weekly projection for the
+ * same week, recorded post-game, where the runtime reads a rest-of-season share that knows nothing
+ * of the week; the sample holds only weeks ESPN projected above 0, the opposite of the weeks the
+ * override serves; and MAE picks a median, not the mean E1 serves. So the conservative (lowest)
+ * end of the flat region ships, unverified. `max_rescale`: μ_A ≤ this × ESPN's rate. `mu_max` [U]:
+ * an absolute positional ceiling on μ_A (a hostile trailing line stays bounded).
+ */
+export const ESPN_ZERO_Q = Object.freeze({
+  eps: 0.05,
+  statuses: Object.freeze(["QUESTIONABLE", "DAY_TO_DAY"] as const),
+  positions: Object.freeze(["QB", "RB", "WR", "TE", "K"] as const),
+  odds_ratio: 0.4,
+  p_min: 0.2,
+  active_haircut: 0.89,
+  shrink_k: 6,
+  max_rescale: 3,
+  mu_max: Object.freeze({ QB: 45, RB: 40, WR: 40, TE: 30, K: 20 }),
+  mu_max_default: 40,
+});
+
 // --- E2 lineup -------------------------------------------------------------------------------------
 
 /**

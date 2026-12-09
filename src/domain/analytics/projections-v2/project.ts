@@ -12,7 +12,9 @@
 // each yielding every ≤ 12 ms (plan 01 §1.1; the 50 ms stall bound) under the 8 s CPU
 // deadline (`partial` with the completed count, never cached — plan 07 E1, ADV OBJ-07). Samples are
 // held as numbers until scored (SAMPLE_WIDTH per sample), so a 60-player call stays small. Pure:
-// clock, rng, pacer injected. New here.
+// clock, rng, pacer injected. New here. Roadmap C12 Stage 2 (design C12 changes 3, 4, 11): a target
+// carrying v1's ESPN-zero decision (V2Target.espn_zero) is re-estimated with v2's own active points
+// and practice-cell P(active), anchored to that mean at weight 1 and labelled weight_espn 0.
 import type { Rng } from "../../clock.js";
 import type { Dist, ScoringSettings, StatLine } from "../../scoring/types.js";
 import { score } from "../../scoring/engine.js";
@@ -21,6 +23,7 @@ import { RunBudget, loopPacer, runCooperative } from "../cooperative.js";
 import { AnalyticsError, ensure } from "../errors.js";
 import { collectInputs, mergeInputs } from "../inputs.js";
 import { gammaDist, round, zeroDist } from "../math.js";
+import { espnZeroEstimate, zeroInflatedGammaDist, type EspnZeroApplied } from "../espn-zero.js";
 import { positionCv } from "../projection.js";
 import type { Assumption, Driver, Projection, ProjectionWeek } from "../types.js";
 import { pActiveV2 } from "./availability.js";
@@ -49,6 +52,7 @@ import { traceV2, type V2Trace } from "./trace.js";
 import { turnoverTail } from "./turnover.js";
 import type {
   V2ActiveEstimate,
+  V2EspnZeroDetail,
   V2Expectation,
   V2Outcome,
   V2PlayerDetail,
@@ -122,6 +126,17 @@ interface Plan {
   readonly weight: number;
   readonly anchor_failed: boolean;
   readonly assumptions: Assumption[];
+  /**
+   * Roadmap C12: v1's override applied with v2's own active points (target.espn_zero set, modelled,
+   * a positive rate); its mean is the ensemble's target at weight 1, reported weight_espn 0.
+   */
+  readonly zero: (EspnZeroApplied & { readonly w_sum: number }) | null;
+  /**
+   * The P(active) the own simulation runs at: the designation's (design C12 change 9 — `inputs.own`
+   * keeps its meaning, the own-simulation mean); `active.p` (the C12-discounted p when the override
+   * applies) drives the anchored run and is reported. Equal to `active.p` otherwise.
+   */
+  readonly own_p: number;
 }
 
 /**
@@ -158,6 +173,8 @@ export async function projectV2(req: V2Request): Promise<V2Outcome> {
   ensure(fin(weight) && weight >= 0 && weight <= 1, "weight_espn out of range", "weight_espn");
   const params = req.params ?? DEFAULT_V2_PARAMS;
   const priors = req.priors ?? DEFAULT_V2_PRIORS;
+  // roadmap C12: an override target's anchored run is not counted here, so one overridden player
+  // never changes another's sample count (with a tuned weight_espn of 0 it costs one extra run)
   const anchoring = weight > 0 && req.targets.some((t) => fin(t.espn_mean));
   const n = v2SampleCount(requested, req.targets.length * (anchoring ? 2 : 1));
   const warnings: string[] = [];
@@ -193,12 +210,13 @@ export async function projectV2(req: V2Request): Promise<V2Outcome> {
   /** A target the deadline reached first: nothing simulated (skipped, E1 keeps v1). */
   function unreached(t: V2Target, i: number): Plan {
     const key = `${String(t.player_id ?? t.gsis_id ?? i)}:${String(req.week)}`;
+    const unreachedActive = pActiveV2(t.availability);
     return {
       target: t,
       result: null,
       trace: null,
       skipped: quickSkipV2(t) ?? V2_DEADLINE_SKIP,
-      active: pActiveV2(t.availability),
+      active: unreachedActive,
       rng: req.rng.fork(`v2:${key}`),
       buf: new Float64Array(0),
       anchored: null,
@@ -207,6 +225,8 @@ export async function projectV2(req: V2Request): Promise<V2Outcome> {
       weight: 0,
       anchor_failed: false,
       assumptions: [],
+      zero: null,
+      own_p: unreachedActive.p,
     };
   }
 
@@ -229,8 +249,26 @@ export async function projectV2(req: V2Request): Promise<V2Outcome> {
         volume_memo: memo,
       },
     );
-    const active = pActiveV2(t.availability);
+    const designated = pActiveV2(t.availability);
     const result = typeof out === "string" ? null : out;
+    // roadmap C12: v1 decided (on ESPN's raw status) that ESPN's 0 is replaced; v2 re-estimates with
+    // its own active points and the practice cell's P(active), discounted (espn-zero.ts)
+    const ez = t.espn_zero ?? null;
+    const zeroEst =
+      ez === null || result === null || designated.p === 0
+        ? null
+        : espnZeroEstimate({
+            position: t.position,
+            p_designation: designated.p,
+            r_trail: activePoints(result.expectation, settings),
+            w_sum: ez.w_sum,
+            r_espn: ez.r_espn,
+            cv: positionCv(t.position, t.position_id, settings),
+            kickoff_ms: ez.kickoff_ms,
+            now_ms: ez.now_ms ?? req.clock.nowMs(),
+          });
+    const zero = zeroEst?.applied === true && ez !== null ? { ...zeroEst, w_sum: ez.w_sum } : null;
+    const active: V2ActiveEstimate = zero === null ? designated : { ...designated, p: zero.p };
     if (result?.market_missing === true)
       assumptions.push(
         A(
@@ -245,6 +283,8 @@ export async function projectV2(req: V2Request): Promise<V2Outcome> {
           "the role holds another game",
         ),
       );
+    // v2 found no positive rate of its own: ESPN's 0 stands, said (v1's override text is dropped)
+    if (zeroEst !== null && !zeroEst.applied) assumptions.push(zeroEst.assumption);
     if (active.p === 0)
       assumptions.push(
         A("the designation rules him out: the estimate is 0", "his status changes before kickoff"),
@@ -256,7 +296,18 @@ export async function projectV2(req: V2Request): Promise<V2Outcome> {
     let w = 0;
     // the weight on ESPN's mean is reported whenever ESPN has one (E1's label, as v1 reports it —
     // a ruled-out player included); the anchored simulation runs only for a player who may play
-    if (result !== null && espn !== null) {
+    if (zero !== null && result !== null) {
+      // the override's mean is the target, anchored at weight 1 (the label reports weight_espn 0)
+      const a = anchorExpectation(
+        result.expectation,
+        active.p,
+        zero.mean,
+        settings,
+        params.sim.anchor_role_scale,
+      );
+      if (a.expectation === null) anchorFailed = true;
+      else anchored = a.expectation;
+    } else if (result !== null && espn !== null) {
       w = weight;
       if (w > 0 && active.p > 0) {
         const ownDet = activePoints(result.expectation, settings) * active.p;
@@ -289,6 +340,8 @@ export async function projectV2(req: V2Request): Promise<V2Outcome> {
       weight: w,
       anchor_failed: anchorFailed,
       assumptions,
+      zero,
+      own_p: designated.p,
     };
   }
 
@@ -300,7 +353,7 @@ export async function projectV2(req: V2Request): Promise<V2Outcome> {
       (s) => {
         for (const p of live) {
           if (p.result === null) continue;
-          simulateInto(p.result.expectation, p.active.p, params, p.rng, p.buf, s * SAMPLE_WIDTH);
+          simulateInto(p.result.expectation, p.own_p, params, p.rng, p.buf, s * SAMPLE_WIDTH);
           if (p.anchored !== null)
             simulateInto(p.anchored, p.active.p, params, p.arng, p.abuf, s * SAMPLE_WIDTH);
         }
@@ -487,6 +540,16 @@ function scoringSteps(plans: readonly Plan[], k: number, slices: number): Scorin
   return steps;
 }
 
+/**
+ * The mean a target's week is served at and the weight reported: the C12 override's mean at weight 0
+ * when it applies, else the ensemble of ESPN's mean and the own mean.
+ */
+function targetOf(p: Plan, own: number): { readonly mean: number; readonly weight: number } {
+  return p.zero === null
+    ? ensembleMean(espnOf(p), own, p.weight)
+    : { mean: p.zero.mean, weight: 0 };
+}
+
 /** The ESPN mean a target's ensemble reads (null when not a finite number). */
 function espnOf(p: Plan): number | null {
   return fin(p.target.espn_mean) ? p.target.espn_mean : null;
@@ -497,7 +560,7 @@ function espnOf(p: Plan): number | null {
  * ensemble mean not ≤ 0, anchoring possible, an anchored expectation and samples).
  */
 function servesAnchored(p: Plan, k: number, own: Dist): boolean {
-  const ens = ensembleMean(espnOf(p), own.mean, p.weight);
+  const ens = targetOf(p, own.mean);
   return p.active.p !== 0 && !(ens.mean <= 0) && !p.anchor_failed && p.anchored !== null && k > 0;
 }
 
@@ -539,11 +602,28 @@ function assemble(
   const ruledOut = p.active.p === 0;
   // scored in the step before (phase 3); recomputed only when a caller passes none
   const own: Dist = ownIn ?? ownDist(p, settings, k) ?? zeroDist("player_sim");
-  const ens = ensembleMean(espn, own.mean, p.weight);
+  const ens = targetOf(p, own.mean);
   let served: Dist;
   const assumptions = [...p.assumptions];
   if (ruledOut || ens.mean <= 0) served = zeroDist("player_sim");
-  else if (p.anchor_failed) {
+  else if (p.zero !== null && (p.anchor_failed || p.anchored === null || k === 0)) {
+    // roadmap C12: X = B·Y — zero mass 1 − p (the P(active) reported), the active mean μ_A·h
+    // spread by the positional CV; never a gamma with no mass at 0 for a likely-inactive player.
+    // Also when the deadline left no sample (k = 0): the own run is at the undiscounted designation
+    // p, so pinning it would serve a zero mass that disagrees with the reported P(active)
+    served = zeroInflatedGammaDist(
+      p.zero.mean / p.zero.p,
+      positionCv(t.position, t.position_id, settings),
+      p.zero.p,
+      "position_cv",
+    );
+    assumptions.push(
+      A(
+        "the opportunity simulation could not carry the estimate for ESPN's 0: the positional CV spreads his points if active",
+        "his opportunity inputs change",
+      ),
+    );
+  } else if (p.anchor_failed) {
     served = gammaDist(ens.mean, positionCv(t.position, t.position_id, settings), "position_cv");
     assumptions.push(
       A(
@@ -564,6 +644,11 @@ function assemble(
         "ESPN publishes a projection",
       ),
     );
+  const zero = p.zero;
+  if (zero !== null) {
+    assumptions.push(zero.assumption);
+    if (zero.late_assumption !== null) assumptions.push(zero.late_assumption);
+  }
   const touches = expectedCounts(e);
   const tail = turnoverTail(
     settings,
@@ -599,7 +684,13 @@ function assemble(
     weeks: [week],
     ros_total: null,
     ...(req.include_stat_line === true ? { stat_line_expectation: expectedCounts(e) } : {}),
-    drivers: driversOf(e, p.active.p, settings, espn, own.mean, tail.expected_points),
+    drivers:
+      zero === null
+        ? driversOf(e, p.active.p, settings, espn, own.mean, tail.expected_points)
+        : [
+            zero.driver,
+            ...driversOf(e, p.active.p, settings, espn, own.mean, tail.expected_points),
+          ],
     role_confidence_games: e.role_games,
     assumptions,
   };
@@ -630,6 +721,20 @@ function assemble(
       ...(req.include_stat_line === true ? { stat_line_expectation: expectedCounts(e) } : {}),
       ...(p.trace === null ? {} : { trace: p.trace }),
       skipped: null,
+      ...(zero === null ? {} : { espn_zero: zeroDetail(zero) }),
     },
+  };
+}
+
+/** The override's detail row (V2PlayerDetail.espn_zero). */
+function zeroDetail(z: EspnZeroApplied & { readonly w_sum: number }): V2EspnZeroDetail {
+  return {
+    p: z.p,
+    mu_active: z.mu_active,
+    mean: z.mean,
+    r_espn: z.r_espn,
+    w_sum: z.w_sum,
+    source: z.source,
+    decided_by_ms: z.decided_by_ms,
   };
 }

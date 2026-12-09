@@ -14,7 +14,9 @@
 // the league's weeks are kept (espnRosLastWeek; research 04 §B.1.1). Round 2: its START moves with
 // the games — a game already under way or played is out of the total (the recorded post-game state),
 // ESPN's own game count (stat 210) wins when the provider carries it, and a D/ST's total spans the
-// whole season (rosWindow; constants.ts ESPN_ROS).
+// whole season (rosWindow; constants.ts ESPN_ROS). Roadmap C12 Stage 2 (espn-zero.ts; design C12
+// §2): with `espn_zero_mode: "estimate"` a QUESTIONABLE first week ESPN projects at 0 is served as
+// p · μ_A · h (ProjectedWeek.espn_zero records the decision v2 reads); the default serves ESPN's 0.
 import type { Clock, Rng } from "../clock.js";
 import { GAME_DAY_WINDOW_MS } from "./types.js";
 import {
@@ -60,6 +62,15 @@ import {
   TURNOVER_STATS,
 } from "./constants.js";
 import { RunBudget, loopPacer, runCooperative, type Pacer } from "./cooperative.js";
+import {
+  ESPN_ZERO_DRIVER,
+  espnZeroOverride,
+  trailingWeight,
+  zeroInflatedGammaDist,
+  type EspnZeroApplied,
+  type EspnZeroMode,
+  type EspnZeroSource,
+} from "./espn-zero.js";
 import { PLAYER_SIM } from "./marketConstants.js";
 import { opportunityFromLines, playerSimDist } from "./playerSim.js";
 import { AnalyticsError, ensure, ensurePlayers } from "./errors.js";
@@ -202,6 +213,12 @@ export interface ProjectionRequest {
    * Default false (the P0 `core` toolset is unchanged).
    */
   readonly player_sim?: boolean;
+  /**
+   * Roadmap C12 (EFF_ESPN_ZERO_Q; espn-zero.ts): `estimate` replaces ESPN's 0 for a player ESPN lists
+   * QUESTIONABLE / DAY_TO_DAY in the first target week by p · μ_A · h with the discounted P(active);
+   * `espn` (the default) serves ESPN's 0 exactly as before.
+   */
+  readonly espn_zero_mode?: EspnZeroMode;
 }
 
 /** Samples of E1's `player_sim` simulation (one per player, the first target week). */
@@ -222,6 +239,29 @@ export interface ProjectedWeek {
   readonly implied_total: number | null;
   /** E[turnover points] if active (≤ 0) — the left tail's share of the mean. */
   readonly turnover_e: number;
+  /**
+   * Roadmap C12, internal (never served): present only on a first week whose ESPN 0 the override
+   * replaced (EFF_ESPN_ZERO_Q=estimate) — v2 reads it instead of deciding again, and the stored
+   * projection's trace marks the week for the retrospective.
+   */
+  readonly espn_zero?: EspnZeroWeek;
+}
+
+/** The internal record of an overridden week (ProjectedWeek.espn_zero). */
+export interface EspnZeroWeek {
+  /** The P(active) used and reported (the designation's, discounted). */
+  readonly p: number;
+  readonly mu_active: number;
+  readonly mean: number;
+  readonly r_espn: number | null;
+  /** The trailing rate's EWM weight mass (v2 blends its own active points at this weight). */
+  readonly w_sum: number;
+  readonly source: EspnZeroSource;
+  readonly decided_by_ms: number;
+  /** The clock read v1 decided at (v2 judges `late` at the same instant — one call, one answer). */
+  readonly now_ms: number;
+  /** The v1 override's assumption text (v2 replaces it with its own when it serves the week). */
+  readonly assumption_text: string;
 }
 
 /** One target's projection and the per-week detail. */
@@ -302,6 +342,8 @@ function eventPoints(settings: ScoringSettings, canonical: Canonical, positionId
 interface Trailing {
   readonly own: number | null;
   readonly games: number;
+  /** The EWM weight mass behind `own` (≤ about 4.08) — C12's shrinkage unit (espn-zero.ts). */
+  readonly wSum: number;
   readonly lambdaInt: number;
   readonly lambdaFum: number;
   readonly expectation: Readonly<Record<Canonical, number>>;
@@ -312,6 +354,7 @@ interface Trailing {
 const UNREAD_TRAILING: Trailing = Object.freeze({
   own: null,
   games: 0,
+  wSum: 0,
   lambdaInt: 0,
   lambdaFum: 0,
   expectation: Object.freeze({}),
@@ -365,8 +408,7 @@ function trailingOf(
       skipped += 1;
       return;
     }
-    const w =
-      0.5 ** (i / TRAILING.halfLifeGames) * (l.season === season ? 1 : TRAILING.priorSeasonWeight);
+    const w = trailingWeight(i, l.season === season);
     games += 1;
     wSum += w;
     pSum += w * pts;
@@ -383,6 +425,7 @@ function trailingOf(
   return {
     own: wSum > 0 ? pSum / wSum : null,
     games,
+    wSum,
     lambdaInt: prior === undefined ? 0 : shrink(intSum, prior.int),
     lambdaFum: prior === undefined ? 0 : shrink(fumSum, prior.fum),
     expectation: wSum > 0 ? expectation : {},
@@ -722,6 +765,28 @@ export async function projectPlayers(req: ProjectionRequest): Promise<Projection
       task: Task | null;
       info: Omit<ProjectedWeek, "dist">;
     }[] = [];
+    // roadmap C12 (EFF_ESPN_ZERO_Q=estimate only): ESPN's 0 for a QUESTIONABLE first week
+    const zeroOf = (w: Week, isPlaying: boolean, kickoff: number | null, pDes: number) => {
+      if (req.espn_zero_mode !== "estimate") return null;
+      const v = seasonWeeks.find((x) => x > w && gameOf.get(x)?.playing === true);
+      const nx = v === undefined ? undefined : gameOf.get(v);
+      const next = v === undefined ? undefined : explicit.get(v);
+      return espnZeroOverride({
+        status: t.injury_status,
+        position: t.position,
+        espn: explicit.get(w) ?? null,
+        playing: isPlaying && !noTeam,
+        kickoff_ms: kickoff,
+        now_ms: nowMs,
+        p_designation: pDes,
+        r_trail: tr.own,
+        w_sum: tr.wSum,
+        espn_ros_share: perWeekRos,
+        espn_next: next ?? null,
+        next_missed: nx !== undefined && next === undefined && rosMissed(window, nx),
+        cv,
+      });
+    };
     weeks.forEach((w, wi) => {
       const x = gameOf.get(w);
       const g = x?.g ?? null;
@@ -742,14 +807,29 @@ export async function projectPlayers(req: ProjectionRequest): Promise<Projection
             "his status changes before kickoff",
           ),
         );
-      const finalMean = ruledOut ? 0 : mean;
+      const zero = wi === 0 && !ruledOut ? zeroOf(w, isPlaying, kickoff, avail.p) : null;
+      if (zero !== null) assumptions.push(zero.assumption);
+      // an applied override: its mean and P(active), past the shape floor (its active mean μ_A·h
+      // is bounded by construction, so the floor's reason does not apply — design C12 change 2)
+      const ov: EspnZeroApplied | null = zero?.applied === true ? zero : null;
+      if (ov?.late_assumption) assumptions.push(ov.late_assumption);
+      const finalMean = ruledOut ? 0 : ov !== null ? ov.mean : mean;
       const pShape =
         !isPlaying || ruledOut || finalMean === 0
           ? 0
-          : avail.p >= P_ACTIVE_SHAPE_FLOOR
-            ? avail.p
-            : P_ACTIVE_SHAPE_FLOOR;
-      if (isPlaying && wi === 0 && avail.p > 0 && avail.p < P_ACTIVE_SHAPE_FLOOR && finalMean !== 0)
+          : ov !== null
+            ? ov.p
+            : avail.p >= P_ACTIVE_SHAPE_FLOOR
+              ? avail.p
+              : P_ACTIVE_SHAPE_FLOOR;
+      if (
+        ov === null &&
+        isPlaying &&
+        wi === 0 &&
+        avail.p > 0 &&
+        avail.p < P_ACTIVE_SHAPE_FLOOR &&
+        finalMean !== 0
+      )
         assumptions.push(
           A(
             `P(active) ${String(avail.p)} is below ${String(P_ACTIVE_SHAPE_FLOOR)}: the spread's zero mass is held at ${String(1 - P_ACTIVE_SHAPE_FLOOR)} so ESPN's mean stays the estimate`,
@@ -796,7 +876,7 @@ export async function projectPlayers(req: ProjectionRequest): Promise<Projection
         task,
         info: {
           week: w,
-          p_active: !isPlaying ? null : wi === 0 ? avail.p : null,
+          p_active: !isPlaying ? null : wi === 0 ? (ov?.p ?? avail.p) : null,
           p_active_basis: !isPlaying ? "none" : avail.basis,
           espn,
           own: tr.own,
@@ -806,6 +886,21 @@ export async function projectPlayers(req: ProjectionRequest): Promise<Projection
           opponent_pro_team_id: oppId,
           implied_total: impl,
           turnover_e: li > 0 || lf > 0 ? eTo : 0,
+          ...(ov === null
+            ? {}
+            : {
+                espn_zero: {
+                  p: ov.p,
+                  mu_active: ov.mu_active,
+                  mean: ov.mean,
+                  r_espn: ov.r_espn,
+                  w_sum: tr.wSum,
+                  source: ov.source,
+                  decided_by_ms: ov.decided_by_ms,
+                  now_ms: nowMs,
+                  assumption_text: ov.assumption.text,
+                },
+              }),
         },
       });
     });
@@ -890,7 +985,14 @@ export async function projectPlayers(req: ProjectionRequest): Promise<Projection
     // per player keeps E1 inside its CPU and stall budgets (~7 ms at 1 000 samples). A simulation
     // that cannot carry the served mean leaves the week on the positional CV around it, said
     const simOf = (x: (typeof weeksOut)[number]): Dist | null => {
-      if (thin || opportunity === null || x.task === null || k === 0 || x !== weeksOut[0])
+      if (
+        thin ||
+        opportunity === null ||
+        x.task === null ||
+        k === 0 ||
+        x !== weeksOut[0] ||
+        x.info.espn_zero !== undefined
+      )
         return null;
       const sim = playerSimDist({
         opportunity,
@@ -909,7 +1011,15 @@ export async function projectPlayers(req: ProjectionRequest): Promise<Projection
         x.task === null || kk === 0
           ? x.mean === 0
             ? zeroDist("position_cv")
-            : { ...zeroDist("position_cv"), mean: round(x.mean), p_zero: 0 }
+            : x.info.espn_zero !== undefined
+              ? // C12: no sample at all — X = B·Y, so the zero mass agrees with the reported p
+                zeroInflatedGammaDist(
+                  x.info.espn_zero.mean / x.info.espn_zero.p,
+                  positionCv(t.position, t.position_id, settings),
+                  x.info.espn_zero.p,
+                  "position_cv",
+                )
+              : { ...zeroDist("position_cv"), mean: round(x.mean), p_zero: 0 }
           : (simOf(x) ?? distFromSamples(x.task.samples.subarray(0, kk), "position_cv", x.mean)),
     }));
     const pw: ProjectionWeek[] = weeksP.map((w) => {
@@ -925,7 +1035,8 @@ export async function projectPlayers(req: ProjectionRequest): Promise<Projection
         inputs: {
           espn: w.espn === null ? null : round(w.espn),
           own: w.own === null ? null : round(w.own),
-          weight_espn: espnMissing ? 0 : WEIGHT_ESPN_V1,
+          // per week: an overridden week does not serve ESPN's number (C12)
+          weight_espn: espnMissing || w.espn_zero !== undefined ? 0 : WEIGHT_ESPN_V1,
         },
         disagreement: {
           pct: pct === null ? null : round(pct, 3),
@@ -962,6 +1073,8 @@ export async function projectPlayers(req: ProjectionRequest): Promise<Projection
           name: "trailing_minus_espn",
           contribution: round(first.own - first.espn, 2),
         });
+      if (first.espn_zero !== undefined)
+        drivers.push({ name: ESPN_ZERO_DRIVER, contribution: round(first.espn_zero.mean, 2) });
     }
     const projection: Projection = {
       player_id: t.player_id,

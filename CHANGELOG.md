@@ -22,6 +22,23 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
   done, which Stage 2 must budget for. `scripts/research/opponent-lineup-rate.ts` measures offline,
   from the committed held-out seasons, how often a manager plays his best lineup: 46.7% of 304
   team-weeks. Stage 2, which serves the field, waits for the batched Lane 2 round (R21-3).
+- **Roadmap C12 Stages 1 and 2: an estimate for a questionable player ESPN projects at 0, behind
+  `EFF_ESPN_ZERO_Q` (default `espn`, output unchanged).** With `EFF_ESPN_ZERO_Q=estimate`, a player
+  ESPN lists QUESTIONABLE or DAY_TO_DAY and projects at 0 for the coming week is valued as a
+  discounted P(active) times his points if active, instead of a certain 0. ESPN's 0 stays in
+  `inputs.espn`, `weight_espn` is 0 for that week, and one assumption names both outcomes and the
+  inactives time. No estimate is made when ESPN also zeroes his next game. Every tool that values
+  players through E1 reads it: E2, E3, `espn_analyze_roster`, `espn_analyze_schedule`, and
+  `espn_analyze_waivers` under `EFF_TOOLSET=full` with `value_source` `auto` or `ensemble`. Trades,
+  replacement value and waivers valued on ESPN's numbers still read ESPN's 0. The blend weight (6) is
+  unverified (`docs/evals/c12-espn-zero-q.md`). Stage 3 (the default flip, a structured field, the
+  tool-outputs row) waits for the batched Lane 2 round.
+- Internal (C12): `src/domain/analytics/espn-zero.ts` and `ESPN_ZERO_Q`; the haircut (0.89) fitted
+  offline from committed nflverse data (`tests/backtest/q-active.test.ts`). The golden
+  `fixtures/golden/output-neutral.json` now also covers E1, E2, E3, roster, schedule and ensemble
+  waivers results (`espn_get_roster` as a control): byte-identical to the code before C12 under
+  `espn`, and under `estimate` on the fixtures (ruling R21-1). `tests/mcp/espn-zero-q.test.ts` drives
+  `estimate` end to end. Stored projections mark an overridden week in their trace.
 
 ## [0.1.0] - 2026-12-09
 

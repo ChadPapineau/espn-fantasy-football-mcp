@@ -9,6 +9,7 @@ import type {
   CredentialState,
   CredentialStoreKind,
   DriftStatus,
+  EspnZeroQMode,
   SeedingMode,
   Toolset,
   WeatherSource,
@@ -276,6 +277,11 @@ export interface McpServerOptions {
   /** `EFF_FIXTURE_DIR` is set (recorded fixtures; no network, no keychain). */
   readonly fixtureMode: boolean;
   readonly weatherSource: WeatherSource;
+  /**
+   * `EFF_ESPN_ZERO_Q` (roadmap C12): E1's reading of ESPN's 0 for a QUESTIONABLE player. Omitted or
+   * `espn` = ESPN's 0 is served, exactly as before; `estimate` = the override (espn-zero.ts).
+   */
+  readonly espnZeroQ?: EspnZeroQMode;
   /** Fixture mode only: the echo-spike nonce placed in the `instructions` (plan 10 A11b). */
   readonly spikeNonce?: string;
   /** EFF_ENABLE_WRITES=true was set (reported, never honoured — plan 02 §3.2; PHASE W SEAM). */

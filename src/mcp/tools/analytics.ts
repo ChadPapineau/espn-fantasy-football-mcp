@@ -376,6 +376,8 @@ export async function project(
     // the P1 player_sim basis where the opportunity inputs exist (plan 10 §3.2): under full only,
     // so the P0 core toolset's projections are unchanged
     player_sim: ctx.options.toolset === "full",
+    // roadmap C12: ESPN's 0 for a QUESTIONABLE first week (default `espn`: served as before)
+    espn_zero_mode: ctx.options.espnZeroQ ?? "espn",
   });
   // Phase 3 (plan 10 §3.3; plan 07 E1 → v2-opportunity): under full, the first target week of every
   // QB/RB/WR/TE whose opportunity inputs exist is served by v2 (basis player_sim; ESPN's mean stays

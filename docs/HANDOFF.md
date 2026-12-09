@@ -91,6 +91,16 @@ output-neutral stage that can land under R21-1, and their output changes wait fo
   Stage 2 must give the other lineup's draws their own CPU budget: with the option on, a real-clock
   deadline cut can complete fewer paths than with it off. With the live facts unread, only ESPN's lock
   and a passed lock time hold a player in the best-lineup solve (an unread game state is not trusted).
+- 2026-12-09: C12 Stages 1 and 2 landed on `build/roadmap-neutral`. Stage 1 fitted the haircut (0.89)
+  offline (`docs/evals/c12-espn-zero-q.md`). The blend weight ships at 6 and is unverified: the
+  recorded-data fit leans toward ESPN. Stage 2 adds the override behind `EFF_ESPN_ZERO_Q` (default
+  `espn`). The golden now also holds the results of E1, E2, E3, the roster analysis, the schedule and
+  the ensemble waivers, with `espn_get_roster` as a control. They and `tools/list` are byte-identical
+  to 6280aae under both modes on the fixtures. `tests/mcp/espn-zero-q.test.ts` drives `estimate` end
+  to end. Under `estimate`, the full-toolset waivers read the estimate while trades and replacement
+  value read ESPN's 0. Stage 3 (the default flip, the structured `espn_zero` field, the tool-outputs
+  row) waits for the batched round. The odds ratio stays unverified until the retrospective reads the
+  `espn_zero` trace marker.
 
 **The Yahoo season-fresh port (R21-4; the companion reuse plan).** Batch P2, the off-season "season-fresh
 core", before the 2027 preseason: the game calendar and season model (preseason, regular, postseason and

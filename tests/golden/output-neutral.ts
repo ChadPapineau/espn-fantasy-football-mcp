@@ -30,7 +30,10 @@ import {
   referenceSlots,
   steppingPacer,
 } from "../domain/analytics/helpers.js";
-import { ESPN_FIXTURES, ROOT, T0, connect, makeWorld } from "../mcp/helpers/world.js";
+import { datasetDir, storePath } from "../../src/config/paths.js";
+import { clearMatchupMemo } from "../../src/mcp/tools/projection-v2.js";
+import { seedDatasets } from "../integration/helpers/seed.js";
+import { ESPN_FIXTURES, ROOT, SEASON, T0, connect, makeWorld } from "../mcp/helpers/world.js";
 
 /** The committed golden file. */
 export const OUTPUT_NEUTRAL_PATH = path.join(ROOT, "fixtures", "golden", "output-neutral.json");
@@ -48,6 +51,14 @@ export interface OutputNeutralGolden {
   };
   readonly matchup_calls: Record<string, string>;
   readonly matchup_domain: Record<string, string>;
+  /**
+   * E1-fed tool results through the fixture server with the nflverse fixtures published (v1's
+   * trailing shape and, under `full`, v2's first week), per toolset (roadmap C12 Stage 2).
+   */
+  readonly projection_calls: {
+    readonly core: Record<string, string>;
+    readonly full: Record<string, string>;
+  };
 }
 
 /**
@@ -63,8 +74,18 @@ export const sha256 = (s: string): string =>
  */
 const VOLATILE = new Set(["as_of", "fetched_at", "request_id", "last_success_at"]);
 
-/** A served value with the volatile values masked, every other byte as served (key order kept). */
-export function maskVolatileValue(value: unknown): unknown {
+/**
+ * The seconds since a dataset was loaded (`meta.age_s`, `data.inputs[].age_s`): the running clock's
+ * distance from the seed, which a loaded machine stretches past a second. Masked in the E1-fed calls
+ * only (`PROJECTION_CALLS`; the matchup calls read no seeded dataset).
+ */
+export const AGE_KEYS: ReadonlySet<string> = new Set(["age_s"]);
+
+/**
+ * A served value with the volatile values masked, every other byte as served (key order kept);
+ * `extra`: further keys masked whatever their type.
+ */
+export function maskVolatileValue(value: unknown, extra: ReadonlySet<string> = new Set()): unknown {
   const walk = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(walk);
     if (v !== null && typeof v === "object")
@@ -72,6 +93,7 @@ export function maskVolatileValue(value: unknown): unknown {
         Object.entries(v).map(([k, x]) => [
           k,
           (VOLATILE.has(k) && typeof x === "string") ||
+          extra.has(k) ||
           // the running Node version (espn-ff://status `server.node`): the runtime, not the code
           (k === "node" && x === process.versions.node)
             ? "<masked>"
@@ -84,16 +106,19 @@ export function maskVolatileValue(value: unknown): unknown {
 }
 
 /** A served JSON text with the volatile values masked, every other byte as served. */
-export function maskVolatile(text: string): string {
-  return JSON.stringify(maskVolatileValue(JSON.parse(text)));
+export function maskVolatile(text: string, extra: ReadonlySet<string> = new Set()): string {
+  return JSON.stringify(maskVolatileValue(JSON.parse(text), extra));
 }
 
 /**
  * The prompts, resources and resource-template lists, and each listed resource's contents, under one
  * toolset (sha256 of the exact served objects; a resource body's text is hashed as served).
  */
-async function serverLists(toolset: "core" | "full"): Promise<Record<string, string>> {
-  const world = await makeWorld({ env: { EFF_TOOLSET: toolset } });
+export async function serverLists(
+  toolset: "core" | "full",
+  env: Record<string, string> = {},
+): Promise<Record<string, string>> {
+  const world = await makeWorld({ env: { EFF_TOOLSET: toolset, ...env } });
   const c = await connect(world, { options: { toolset } });
   try {
     const resources = (await c.client.listResources()).resources;
@@ -122,8 +147,11 @@ async function serverLists(toolset: "core" | "full"): Promise<Record<string, str
 }
 
 /** `tools/list` per tool (the exact served object, serialised) under one toolset. */
-async function toolsList(toolset: "core" | "full"): Promise<Record<string, string>> {
-  const world = await makeWorld({ env: { EFF_TOOLSET: toolset } });
+export async function toolsList(
+  toolset: "core" | "full",
+  env: Record<string, string> = {},
+): Promise<Record<string, string>> {
+  const world = await makeWorld({ env: { EFF_TOOLSET: toolset, ...env } });
   const c = await connect(world, { options: { toolset } });
   try {
     const out: Record<string, string> = {};
@@ -395,17 +423,197 @@ export async function matchupDomainTexts(
   return out;
 }
 
-const hashAll = (m: Record<string, string>): Record<string, string> =>
+// --- E1-fed tool calls (roadmap C12 Stage 2: EFF_ESPN_ZERO_Q=espn must leave them byte-identical) ----
+
+/** The E1-fed calls the golden holds (fixture variant, tool, arguments, toolsets that serve it). */
+export const PROJECTION_CALLS: readonly {
+  readonly name: string;
+  /** null: league-a at T0 (team 1); "" fx-10h itself, else one of its variants (its clock, team 2). */
+  readonly variant: string | null;
+  readonly tool: string;
+  readonly args: Record<string, unknown>;
+  readonly toolsets: readonly ("core" | "full")[];
+}[] = [
+  {
+    name: "E1 fx-10h week",
+    variant: "",
+    tool: "espn_project_players",
+    args: { players: { team_id: 2 }, horizon: "week", seed: 1, n_sims: 1000 },
+    toolsets: ["core", "full"],
+  },
+  {
+    name: "E1 fx-10h ros",
+    variant: "",
+    tool: "espn_project_players",
+    args: { players: { team_id: 2 }, horizon: "ros", seed: 2, n_sims: 1000 },
+    toolsets: ["core", "full"],
+  },
+  {
+    name: "E1 fx-10h questionable-late week",
+    variant: "questionable-late",
+    tool: "espn_project_players",
+    args: { players: { team_id: 2 }, horizon: "week", seed: 3, n_sims: 1000 },
+    toolsets: ["core", "full"],
+  },
+  {
+    name: "E1 league-a week",
+    variant: null,
+    tool: "espn_project_players",
+    args: { players: { team_id: 1 }, horizon: "week", week: 4, seed: 4, n_sims: 1000 },
+    toolsets: ["core", "full"],
+  },
+  {
+    name: "E2 fx-10h",
+    variant: "",
+    tool: "espn_analyze_lineup",
+    args: { seed: 5 },
+    toolsets: ["core", "full"],
+  },
+  {
+    name: "E2 fx-10h questionable-late",
+    variant: "questionable-late",
+    tool: "espn_analyze_lineup",
+    args: { seed: 6 },
+    toolsets: ["core", "full"],
+  },
+  // a control, not E1-fed: espn_get_roster serves ESPN's own weekly projection only (roster.ts), so
+  // its digest is the same under core and full and no E1 change can move it
+  {
+    name: "roster fx-10h week 5",
+    variant: "",
+    tool: "espn_get_roster",
+    args: { week: 5 },
+    toolsets: ["core", "full"],
+  },
+  {
+    name: "E3 fx-10h pre mc",
+    variant: "",
+    tool: "espn_analyze_matchup",
+    args: { mode: "pre", n_sims: 2000, seed: 7 },
+    toolsets: ["full"],
+  },
+  {
+    name: "E3 fx-10h questionable-late pre mc",
+    variant: "questionable-late",
+    tool: "espn_analyze_matchup",
+    args: { mode: "pre", n_sims: 2000, seed: 8 },
+    toolsets: ["full"],
+  },
+  // the P1 tools that read E1 through projectMany (analytics-p1.ts, analytics.ts): the roster
+  // analysis, the schedule stress test and the waivers' ensemble values
+  {
+    name: "P1 roster analysis fx-10h questionable-late",
+    variant: "questionable-late",
+    tool: "espn_analyze_roster",
+    args: { seed: 10 },
+    toolsets: ["full"],
+  },
+  {
+    name: "P1 schedule fx-10h questionable-late weeks 5-7",
+    variant: "questionable-late",
+    tool: "espn_analyze_schedule",
+    args: { weeks: [5, 6, 7], include_playoffs: false, seed: 11 },
+    toolsets: ["full"],
+  },
+  {
+    name: "E9 waivers ensemble fx-10h questionable-late",
+    variant: "questionable-late",
+    tool: "espn_analyze_waivers",
+    args: { value_source: "ensemble" },
+    toolsets: ["full"],
+  },
+];
+
+/** One tool result serialised as the golden hashes it (every block masked, structuredContent, isError). */
+function resultText(name: string, r: unknown, extra: ReadonlySet<string>): string {
+  const res = r as {
+    content: { type: string; text?: string }[];
+    structuredContent?: unknown;
+    isError?: boolean;
+  };
+  if (res.content.length === 0) throw new Error(`${name}: no content`);
+  // every held call is a served answer, never a refusal (a hashed error would guard nothing)
+  if (res.isError === true) throw new Error(`${name}: an error result`);
+  return JSON.stringify({
+    content: res.content.map((b) =>
+      b.type === "text" && typeof b.text === "string"
+        ? { ...b, text: maskVolatile(b.text, extra) }
+        : b,
+    ),
+    structuredContent:
+      res.structuredContent === undefined ? null : maskVolatileValue(res.structuredContent, extra),
+    isError: res.isError ?? false,
+  });
+}
+
+/**
+ * Each PROJECTION_CALLS whole result under one toolset, serialised, by name. `env` adds server
+ * configuration (C12: `EFF_ESPN_ZERO_Q`); the CPU deadline is off so a loaded machine cannot cut
+ * a sampler short (the comparison is of the code, not of the machine).
+ */
+export async function projectionCallTexts(
+  toolset: "core" | "full",
+  env: Record<string, string> = {},
+  extra: ReadonlySet<string> = AGE_KEYS,
+): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const m of PROJECTION_CALLS) {
+    if (!m.toolsets.includes(toolset)) continue;
+    const dir =
+      m.variant === null
+        ? null
+        : path.join(ESPN_FIXTURES, "fx-10h", ...(m.variant === "" ? [] : [m.variant]));
+    const at = dir === null ? T0 : toIso(derivedLeagueClock(dir) ?? Date.parse(T0));
+    const world = await makeWorld({
+      env: { EFF_TOOLSET: toolset, ...(dir === null ? {} : { EFF_FIXTURE_DIR: dir }), ...env },
+      teamId: dir === null ? 1 : 2,
+      clock: at,
+      publishEspn: false,
+    });
+    try {
+      // every fixture-backed dataset, as the stdio suites see it (v1's trailing lines, v2's inputs)
+      await seedDatasets(world.store, {
+        storePath: storePath(world.cache),
+        datasetDir: datasetDir(world.cache),
+        cache: world.cache,
+        clock: world.clock,
+        season: SEASON,
+        ...(dir === null ? {} : { fixtureDir: dir }),
+      });
+      world.store.reopenChangedDatasets();
+      clearMatchupMemo();
+      const c = await connect(world, { options: { toolset, cpuDeadlineMs: null } });
+      try {
+        const r = await c.client.callTool(
+          { name: m.tool, arguments: m.args },
+          { timeout: 300_000 },
+        );
+        out[m.name] = resultText(m.name, r, extra);
+      } finally {
+        await c.close();
+      }
+    } finally {
+      world.cleanup();
+    }
+  }
+  return out;
+}
+
+export const hashAll = (m: Record<string, string>): Record<string, string> =>
   Object.fromEntries(Object.entries(m).map(([k, v]) => [k, sha256(v)]));
 
 /** The whole golden, computed from the code as it stands. */
 export async function buildOutputNeutral(): Promise<OutputNeutralGolden> {
   return {
     $comment:
-      "Changelog §R21, R21-1: sha256 of the served bytes an output-neutral src/ change must keep — tools/list per tool (core, full), the prompts, resources and resource-template lists and every listed resource's contents (core, full), espn_analyze_matchup whole fixture results (every content block, structuredContent and isError; as_of, fetched_at and request_id masked) and E3 pre/live domain outcomes. Written by tests/golden/freeze-output-neutral.ts from the committed code; compared by tests/golden/output-neutral.test.ts. Re-freeze only with a change that is meant to alter the served output (it re-opens Lane 2).",
+      "Changelog §R21, R21-1: sha256 of the served bytes an output-neutral src/ change must keep — tools/list per tool (core, full), the prompts, resources and resource-template lists and every listed resource's contents (core, full), espn_analyze_matchup whole fixture results (every content block, structuredContent and isError; as_of, fetched_at and request_id masked), E3 pre/live domain outcomes and (roadmap C12) the E1-fed tool results with the nflverse fixtures published — espn_project_players and espn_analyze_lineup (core, full); espn_analyze_matchup, espn_analyze_roster, espn_analyze_schedule and espn_analyze_waivers with value_source ensemble (full); and espn_get_roster (core, full) as a control E1 does not feed — with the datasets' age_s also masked. The C12 digests were computed by these helpers on a git-archive tree of 6280aae (before C12 changed src/). Written by tests/golden/freeze-output-neutral.ts from the committed code; compared by tests/golden/output-neutral.test.ts. Re-freeze only with a change that is meant to alter the served output (it re-opens Lane 2).",
     tools_list: { core: await toolsList("core"), full: await toolsList("full") },
     server_lists: { core: await serverLists("core"), full: await serverLists("full") },
     matchup_calls: hashAll(await matchupCallTexts()),
     matchup_domain: hashAll(await matchupDomainTexts()),
+    projection_calls: {
+      core: hashAll(await projectionCallTexts("core")),
+      full: hashAll(await projectionCallTexts("full")),
+    },
   };
 }
