@@ -22,7 +22,9 @@ fc.configureGlobal({
   ...(path !== undefined && /^[\d:]+$/.test(path) ? { path } : {}),
 });
 fc.installGlobalPlugin(() => ({
-  onAllRunsComplete: (d) => {
+  // annotated: fast-check 4.11 widens installGlobalPlugin to `UniversalPlugin | Plugin<unknown>`,
+  // a union that leaves this parameter without a contextual type
+  onAllRunsComplete: (d: fc.RunDetails<unknown>) => {
     const line = failureLine(d);
     if (line !== null) process.stderr.write(line);
   },

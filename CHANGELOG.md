@@ -986,6 +986,15 @@ on both models: B11 Lane 2 and B15 pass (`docs/evals/stage-c-plugin-eval.md`; `d
   30 schema reasons in `src/mcp` name it `error`, zod's name for the same param: every check, issue
   and advertised schema is as before (`tests/mcp/zod-error-param.test.ts`). `hyparquet` 1.32.0 is
   reviewed and deferred until plan 04 §2 can record it (`docs/plan/changelog.md` "Reviews").
+- **Dependencies, reviewed under plan 04 §2 (Dependabot PRs 9, 10 and 11, 2026-12-08).** The dev
+  toolchain: vitest and `@vitest/coverage-v8` 5.1.0 → 5.1.2, eslint 10.15.0 → 10.16.0, fast-check
+  4.10.2 → 4.11.0, prettier 3.9.10 → 3.10.1 (no file reformatted) and `@types/node` 24.19.2 →
+  24.19.4, with their transitive packages (vite 8.4.0, rolldown 1.3.4, postcss 8.5.34,
+  source-map-js 1.2.4); cross-spawn 7.0.6 → 7.1.2 (dev only: GHSA-ghv9-86vm-4v8m,
+  GHSA-w3gc-668g-rf8f and GHSA-m6qr-m48x-3xhh, Windows `cmd.exe` escaping) and minimatch 11.0.9 →
+  11.0.10. fast-check 4.11 widens `installGlobalPlugin`'s parameter, so the test setup's
+  `onAllRunsComplete` annotates its parameter type. `hyparquet` 1.33.2 is declined: 1.31.5 stays
+  (`docs/plan/changelog.md` "Reviews").
 - **Skills on a public league with no stored session (rulings R9-1, R9-2; `docs/plan/changelog.md`
   §R9).** They say so in one Session line and answer keylessly instead of stopping at setup; a
   private or unknown league still hands over to `session-check`. "My RB1", "my WR2" and "my TE" name
