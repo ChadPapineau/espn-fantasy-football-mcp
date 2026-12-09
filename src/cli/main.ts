@@ -34,6 +34,7 @@ import {
   transactionsAppend,
   transactionsBackfill,
 } from "./snapshot.js";
+import { childEnv, makeRun, runSelfUpdate, type Run } from "./self-update.js";
 import { smoke } from "./smoke.js";
 import { status } from "./status.js";
 import { errorText, openStore } from "./store-access.js";
@@ -67,6 +68,7 @@ export const COMMANDS = [
   "uninstall",
   "tune",
   "smoke",
+  "self-update",
   "version",
   "help",
   "selftest-read",
@@ -124,6 +126,8 @@ export const USAGE = `usage: eff <command> [options]
                               --apply writes them (you, in your own terminal; asks to confirm)
   smoke [--week N] [--json]   the live smoke against your league: settings, one roster, one pool
                               page, one completed week scored per stat, the probe diff (never CI)
+  self-update [--notify]      update this checkout to a CI-green main: staged, smoke-tested, rolled
+                              back on failure (the opt-in launchd job: install-launchd --jobs self-update)
   version [--json]            print the version
   help                        this text
 
@@ -213,6 +217,7 @@ const SPECS: Readonly<Record<string, { options: Options; positionals: number }>>
     positionals: 0,
   },
   smoke: { options: { json: { type: "boolean" }, week: { type: "string" } }, positionals: 0 },
+  "self-update": { options: { notify: { type: "boolean" } }, positionals: 0 },
   version: { options: { json: { type: "boolean" } }, positionals: 0 },
   help: { options: {}, positionals: 0 },
   "selftest-read": {
@@ -308,6 +313,8 @@ export interface MainDeps {
    * cli-first-signal-swallowed). Default: claims that never abort (in-process callers).
    */
   readonly interrupts?: Interrupts;
+  /** `eff self-update`'s process runner (tests: never real git or npm). Default: execFile. */
+  readonly selfUpdateRun?: Run;
 }
 
 /**
@@ -580,6 +587,29 @@ export async function main(
         return await backup(io, config, log, { to: str(p, "to"), notify: flag(p, "notify") });
       case "prune":
         return await prune(io, config, log, { notify: flag(p, "notify") });
+      case "self-update": {
+        const out = await runSelfUpdate({
+          root: io.packageRoot,
+          cacheDir: config.cacheDir,
+          home: io.home,
+          execPath: io.execPath,
+          pid: io.pid,
+          run: deps.selfUpdateRun ?? makeRun(childEnv(io.execPath, io.home, io.env)),
+          fetch: io.fetch ?? ((url, init) => fetch(url, init)),
+          clock: io.clock,
+          log,
+          notifier: flag(p, "notify")
+            ? createNotifier({
+                platform: io.platform,
+                exec: io.exec,
+                clock: io.clock,
+                cacheDir: config.cacheDir,
+              })
+            : null,
+          out: (l) => writeLine(io.stdout, l),
+        });
+        return out.code;
+      }
       case "tune":
         // human-run only (plan 10 C9): never in a launchd job, never reachable from `serve`
         return await tune(io, config, log, {

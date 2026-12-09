@@ -30,6 +30,14 @@ export const DATA_SOURCE_HOSTS: readonly string[] = Object.freeze([
 ]);
 
 /**
+ * The hosts `eff self-update` (src/cli/self-update.ts) may ask — the keyless GitHub REST read of a
+ * commit's workflow runs, nothing else. A separate list on purpose: it is in neither mode of the
+ * client (`allowListFor`), so the server and the data jobs can never reach it, and no ESPN host or
+ * cookie is ever in it. Checked with `checkUrl` like every other request.
+ */
+export const SELF_UPDATE_HOSTS: readonly string[] = Object.freeze(["api.github.com"]);
+
+/**
  * The first DNS label of the write host, derived from config's constant (the write-host literal is
  * spelled only in src/config/schema.ts — HANDOFF "Build facts"): any host starting with it is refused.
  */

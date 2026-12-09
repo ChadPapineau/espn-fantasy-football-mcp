@@ -16,8 +16,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { fakeGuid } from "../../scripts/ci/secret-fixtures.mjs";
 import {
   availableJobs,
+  buildableJobs,
   installLaunchd,
   jobsFor,
+  optInJobs,
   uninstallLaunchd,
 } from "../../src/cli/install-launchd.js";
 import {
@@ -89,8 +91,49 @@ describe("job table", () => {
       "probe",
       "store-prune",
     ]);
-    expect(selectJobs("all").length).toBe(JOBS.length);
-    expect(selectJobs("   ").length).toBe(JOBS.length);
+    // `all` and no value are every job but the opt-in self-update
+    expect(selectJobs("all").length).toBe(JOBS.length - 1);
+    expect(selectJobs("   ").length).toBe(JOBS.length - 1);
+    expect(selectJobs(undefined).map((j) => j.name)).not.toContain("self-update");
+  });
+  it("self-update: opt-in, daily 04:50 on a minute no other job uses, keyless, installed only when named", () => {
+    sb = sandbox();
+    const job = JOBS.find((j) => j.name === "self-update");
+    expect(job).toMatchObject({
+      argv: ["self-update", "--notify"],
+      calendar: [{ Hour: 4, Minute: 50 }],
+      cookies: false,
+      refreshJob: null,
+      sources: [],
+      optIn: true,
+    });
+    expect(JOBS.filter((j) => j.optIn === true).map((j) => j.name)).toEqual(["self-update"]);
+    const others = JOBS.filter((j) => j.name !== "self-update").flatMap((j) =>
+      j.calendar.map((c) => c.Minute ?? 0),
+    );
+    expect(others).not.toContain(50);
+    expect(availableJobs().map((j) => j.name)).not.toContain("self-update");
+    expect(buildableJobs().map((j) => j.name)).toContain("self-update");
+    expect(optInJobs().map((j) => j.name)).toEqual(["self-update"]);
+    expect(jobsFor(undefined).map((j) => j.name)).not.toContain("self-update");
+    expect(jobsFor("all").map((j) => j.name)).not.toContain("self-update");
+    expect(jobsFor("self-update").map((j) => j.name)).toEqual(["self-update"]);
+    expect(jobsFor("probe,self-update").map((j) => j.name)).toEqual(["probe", "self-update"]);
+    const xml = renderPlist({
+      job: job ?? JOBS[0]!,
+      node: "/opt/node/bin/node",
+      entry: "/opt/eff/dist/cli.js",
+      env: {},
+      home: "/h/x",
+    });
+    expect(xml).toContain(
+      "<string>/opt/node/bin/node</string>\n    <string>/opt/eff/dist/cli.js</string>\n    <string>self-update</string>\n    <string>--notify</string>",
+    );
+    expect(xml).toMatch(
+      /<key>Hour<\/key>\s*<integer>4<\/integer>\s*<key>Minute<\/key>\s*<integer>50<\/integer>/,
+    );
+    expect(xml).toContain("/h/x/Library/Logs/espn-fantasy-football-mcp/self-update.log");
+    expect(xml).not.toMatch(/token|cookie|espn_s2|swid/i);
   });
   it("the Phase-2 jobs (plan 06 §1.3; plan 10 §3.2): cadence, keyless, their sources and refresh job", () => {
     sb = sandbox();
@@ -285,6 +328,37 @@ describe("install-launchd / uninstall-launchd", () => {
     expect(io.err.text).not.toContain("not available in this build");
     expect(io.out.text).toContain("refresh-espn-schedule");
     expect(existsSync(launchAgentsDir(sb.home))).toBe(false);
+    // the opt-in self-update is not in a plain install, and the output says how to add it
+    expect(io.out.text).not.toContain("self-update.plist");
+    expect(io.err.text).toContain("opt-in, not installed (name it to install: --jobs self-update)");
+    const named = makeIo(sb, { packageRoot: root, env: { ESPN_LEAGUE_ID: "0" } });
+    expect(await installLaunchd(named, config, { jobs: "self-update", dryRun: true })).toBe(0);
+    expect(named.out.text).toContain(`${LABEL_PREFIX}.self-update.plist`);
+    expect(named.err.text).not.toContain("opt-in, not installed");
+  });
+  it("a real install of the default set leaves self-update out; naming it installs only it", async () => {
+    sb = sandbox();
+    const root = fakePackage(sb);
+    const { exec } = fakeExec();
+    const io = makeIo(sb, {
+      packageRoot: root,
+      platform: "darwin",
+      exec,
+      env: { ESPN_LEAGUE_ID: "0" },
+    });
+    const { config } = await loadLenientRuntime(io);
+    expect(await installLaunchd(io, config, { jobs: undefined, dryRun: false })).toBe(0);
+    expect(installedPlists(sb.home).map((p) => p.job)).not.toContain("self-update");
+    expect(io.out.text).toContain("opt-in, not installed");
+    const only = makeIo(sb, {
+      packageRoot: root,
+      platform: "darwin",
+      exec,
+      env: { ESPN_LEAGUE_ID: "0" },
+    });
+    expect(await installLaunchd(only, config, { jobs: "self-update", dryRun: false })).toBe(0);
+    expect(installedPlists(sb.home).map((p) => p.job)).toContain("self-update");
+    expect(existsSync(plistPath(sb.home, "self-update"))).toBe(true);
   });
   it("refuses off macOS (2), without a build (1), and under a file-provider directory (1)", async () => {
     sb = sandbox();

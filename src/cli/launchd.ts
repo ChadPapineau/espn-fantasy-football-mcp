@@ -47,6 +47,11 @@ export interface LaunchdJob {
   readonly refreshJob: RefreshJob | null;
   /** The dataset sources whose refresh_log rows report this job's last run (doctor #11). */
   readonly sources: readonly DatasetSourceId[];
+  /**
+   * Installed only when named in `--jobs` (never by a plain `eff install-launchd` or `--jobs all`),
+   * and never reported missing by doctor or status: `self-update` changes the checkout it runs from.
+   */
+  readonly optIn?: true;
 }
 
 const SUN = 0;
@@ -283,6 +288,20 @@ export const JOBS: readonly LaunchdJob[] = Object.freeze([
     refreshJob: null,
     sources: [],
   },
+  {
+    // OPT-IN (owner decision 2026-12-09): fast-forwards the runtime clone to a CI-green main, stages
+    // and smoke-tests it first, rolls back on failure (src/cli/self-update.ts). Minute :50 is free of
+    // every other job (they use :00 :05 :10 :15 :30 :45), so no job reads dist/ mid-swap at 04:50
+    name: "self-update",
+    argv: ["self-update", "--notify"],
+    description:
+      "self-update the runtime clone to a CI-green main (opt-in: `--jobs self-update`) — daily 04:50",
+    calendar: [at(4, 50)],
+    cookies: false,
+    refreshJob: null,
+    sources: [],
+    optIn: true,
+  },
 ]);
 
 // PHASE W SEAM — NOT IMPLEMENTED (plan 10 §3.W; owner decision D11): the writes-phase `journal
@@ -314,13 +333,15 @@ export function plistPath(home: string, job: LaunchdJob | string): string {
 
 /**
  * Selects jobs from a comma-separated `--jobs` value among `available`; unknown names throw
- * RangeError; a known job that this build cannot run throws too (naming it).
+ * RangeError; a known job that this build cannot run throws too (naming it). No value or `all` is
+ * every available job but the opt-in ones, which are selected only by name.
  */
 export function selectJobs(
   spec: string | undefined,
   available: readonly LaunchdJob[] = JOBS,
 ): LaunchdJob[] {
-  if (spec === undefined || spec.trim() === "" || spec.trim() === "all") return [...available];
+  if (spec === undefined || spec.trim() === "" || spec.trim() === "all")
+    return available.filter((j) => j.optIn !== true);
   const names = [
     ...new Set(
       spec

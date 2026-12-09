@@ -25,15 +25,28 @@ import {
 import { RUNTIME_LOCATION_FIX, runtimeLocationProblems } from "./print-config.js";
 import { availableRefreshJobs, type SourceRegistry } from "./refresh.js";
 
-/** The jobs this build can run (a refresh job whose sources are not shipped is not). */
-export function availableJobs(registry?: SourceRegistry): LaunchdJob[] {
+/** The jobs this build can run (a refresh job whose sources are not shipped is not), opt-in ones too. */
+export function buildableJobs(registry?: SourceRegistry): LaunchdJob[] {
   const refreshable = availableRefreshJobs(registry);
   return JOBS.filter((j) => j.refreshJob === null || refreshable.includes(j.refreshJob));
 }
 
-/** The jobs to install: `--jobs`, else every available job. */
+/**
+ * The jobs a plain `eff install-launchd` installs — what this build can run, but the opt-in jobs
+ * (`self-update`), which are installed only when named — and so what doctor and status call missing.
+ */
+export function availableJobs(registry?: SourceRegistry): LaunchdJob[] {
+  return buildableJobs(registry).filter((j) => j.optIn !== true);
+}
+
+/** The opt-in jobs this build can run (installed only with `--jobs <name>`). */
+export function optInJobs(registry?: SourceRegistry): LaunchdJob[] {
+  return buildableJobs(registry).filter((j) => j.optIn === true);
+}
+
+/** The jobs to install: `--jobs`, else every available job (never an opt-in one unless named). */
 export function jobsFor(spec: string | undefined, registry?: SourceRegistry): LaunchdJob[] {
-  const available = availableJobs(registry);
+  const available = buildableJobs(registry);
   try {
     return selectJobs(spec, available);
   } catch (e) {
@@ -72,7 +85,9 @@ export async function installLaunchd(
   const jobs = jobsFor(opts.jobs, opts.registry);
   const entry = distEntry(io.packageRoot);
   const env = jobEnv(config);
-  const unavailable = JOBS.filter((j) => !availableJobs(opts.registry).includes(j));
+  const unavailable = JOBS.filter((j) => !buildableJobs(opts.registry).includes(j));
+  const optInNote = optInJobs(opts.registry).filter((j) => !jobs.includes(j));
+  const optInText = `opt-in, not installed (name it to install: --jobs ${optInNote.map((j) => j.name).join(",")}): ${optInNote.map((j) => j.name).join(", ")}`;
   const noLeague = missingLeagueProblem(config, jobs);
   const noLeagueFix =
     "export ESPN_LEAGUE_ID=<id from the league URL> (or record it in config.json) and re-run, or pick keyless jobs only with --jobs";
@@ -104,6 +119,7 @@ export async function installLaunchd(
         io.stderr,
         `eff install-launchd: not available in this build (not installed): ${unavailable.map((j) => j.name).join(", ")}`,
       );
+    if (optInNote.length > 0) await writeLine(io.stderr, `eff install-launchd: ${optInText}`);
     await writeLine(
       io.stderr,
       `eff install-launchd: dry run — ${String(jobs.length)} job(s), nothing written`,
@@ -165,6 +181,7 @@ export async function installLaunchd(
       io.stdout,
       `not available in this build (not installed): ${unavailable.map((j) => j.name).join(", ")}`,
     );
+  if (optInNote.length > 0) await writeLine(io.stdout, optInText);
   await writeLine(
     io.stdout,
     failed === 0

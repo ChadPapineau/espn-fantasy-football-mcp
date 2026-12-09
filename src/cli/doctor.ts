@@ -97,7 +97,8 @@ import {
   labelOf,
   launchctl,
 } from "./launchd.js";
-import { availableJobs } from "./install-launchd.js";
+import { availableJobs, buildableJobs } from "./install-launchd.js";
+import { selfUpdateDoctorLine } from "./self-update.js";
 import { redactString, SecretRegistry, truncate, type Logger } from "./log.js";
 import {
   codeConfigPath,
@@ -2280,7 +2281,7 @@ export async function checkLaunchd(
     const r = await io.exec(LAUNCHCTL, launchctl.print(io.uid, labelOf(job)));
     const loaded = r.code === 0;
     if (!loaded) status = "warn";
-    const spec = availableJobs().find((j) => j.name === job);
+    const spec = buildableJobs().find((j) => j.name === job);
     // a plist an older build wrote runs that build's arguments (e.g. the projections snapshot
     // before it carried --notify, the launchd mark its requests are charged by)
     const argv = installedArgv(file);
@@ -2318,6 +2319,16 @@ export async function checkLaunchd(
     status = "warn";
     details.push(`not installed: ${missing.join(", ")}`);
   }
+  // the opt-in self-update job's last result (src/cli/self-update.ts); a failed rollback is a fail
+  const selfUpdate = selfUpdateDoctorLine(state);
+  let selfUpdateHeld = false;
+  if (selfUpdate !== null) {
+    details.push(selfUpdate.line);
+    if (selfUpdate.status === "fail") {
+      status = "fail";
+      selfUpdateHeld = true;
+    } else if (selfUpdate.status === "warn" && status === "ok") status = "warn";
+  }
   return row(
     11,
     "launchd",
@@ -2325,16 +2336,20 @@ export async function checkLaunchd(
     status,
     status === "ok"
       ? `${String(installed.length)} job(s) installed and loaded`
-      : failing > 0
-        ? `${String(failing)} job(s) failed on their last run${missing.length > 0 ? "; some jobs are missing or not loaded" : ""}`
-        : outdated > 0
-          ? `${String(outdated)} job(s) installed by an older build`
-          : "some jobs are missing or not loaded",
+      : selfUpdateHeld
+        ? "self-update's rollback failed: the runtime clone needs a manual fix"
+        : failing > 0
+          ? `${String(failing)} job(s) failed on their last run${missing.length > 0 ? "; some jobs are missing or not loaded" : ""}`
+          : outdated > 0
+            ? `${String(outdated)} job(s) installed by an older build`
+            : "some jobs are missing or not loaded",
     status === "ok"
       ? null
-      : failing > 0
-        ? "see each job's last error below and its log under ~/Library/Logs/espn-fantasy-football-mcp/; `eff status` lists the runs"
-        : "`eff install-launchd` (re-running is safe)",
+      : selfUpdateHeld
+        ? "run the fix in ~/.cache/espn-fantasy-football-mcp/self-update/HOLD (or $EFF_CACHE_DIR/self-update/HOLD), then delete that file"
+        : failing > 0
+          ? "see each job's last error below and its log under ~/Library/Logs/espn-fantasy-football-mcp/; `eff status` lists the runs"
+          : "`eff install-launchd` (re-running is safe)",
     details,
   );
 }
