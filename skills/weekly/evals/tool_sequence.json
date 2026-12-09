@@ -591,14 +591,6 @@
           }
         },
         {
-          "id": "roster_audit",
-          "tool": "espn_analyze_roster",
-          "args": {
-            "competing": "auto"
-          },
-          "note": "step 5a: the roster-audit view inside the briefing, once, from the reads already in the conversation"
-        },
-        {
           "id": "activity",
           "tool": "espn_analyze_league_activity",
           "args": {

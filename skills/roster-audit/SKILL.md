@@ -21,7 +21,7 @@ metadata:
 
 Five bench spots and two IR slots are a budget: each bench spot covers a bye, an injury, an upside bet, a handcuff or a stash, and each IR slot either holds an eligible player or makes the roster invalid. `espn_analyze_roster` derives the bench template from this league's own replacement curves (displayed as derived, never imposed), values handcuffs and stashes case by case, lists who is droppable with the risk of a rival adding him back, and audits the IR slots — who is eligible now, whether a healed player in IR is blocking every add, the forced drop, the hidden-bench play and its three risks, and when to activate. Whenever the roster is invalid, that comes first. It is a P1 Skill: it needs the server's full toolset.
 
-Conventions: Step 0, routing and the never-re-fetch rules in [orient](references/orient.md); fields per tool in [tool outputs](references/tool-outputs.md); slots, statuses and the IR rules in [ESPN vocabulary](references/espn-vocabulary.md); logging in [log](references/log.md); the long-game rules in [the long game](references/long-game.md) and the usage-signal reading rules in [usage signals](references/usage-signals.md); the bench template and the IR plays in [bench and IR](references/roster-audit-ir.md). The guardrails and the output contract are repeated below.
+Conventions: Step 0, routing and the never-re-fetch rules in [orient](references/orient.md); fields per tool in [tool outputs](references/tool-outputs.md); slots, statuses and the IR rules in [ESPN vocabulary](references/espn-vocabulary.md); logging in [log](references/log.md); the bench template and the IR plays in [bench and IR](references/roster-audit-ir.md). The guardrails and the output contract are repeated below.
 
 ## Procedure
 
@@ -41,9 +41,6 @@ Run Step 0 of [orient](references/orient.md). If `server.toolset` is `core`, sto
 ### 4. The audit
 `espn_analyze_roster` with `competing: "auto"`. When the result says the phase is ambiguous, ask once — still competing, or eliminated? — and re-run with `competing: "yes"` or `"eliminated"`.
 
-### 4a. The long-game read
-Judge the audit over the remaining weeks through the playoffs ([the long game](references/long-game.md)): the standing sets the target (clinched: weeks 16–17 depth and ceiling; bubble: protect or chase; eliminated: say what still has value), every droppable gets the **drop test** (remaining-weeks value, injury insurance, week-specific matchup fit, chance he is gone when needed, depth of the free pool at his position; prefer to drop from deep positions — D/ST, K, a second TE — over thin ones such as RB, since this league's FLEX is filled mostly by RBs), and bench spots are scarce assets: say what each spot covers and what an add would spend. Name the weakest starting slot unprompted. When the audit looks at free-agent upgrades, the coverage rule holds: `espn_list_players` one position at a time, and a short or truncated list never covers a position not read ([the long game](references/long-game.md) §5; check `warnings[]`). Usage numbers follow [usage signals](references/usage-signals.md): `xfp_gap` negative means scored above usage (regression risk), positive below (rebound candidate).
-
 ### 5. Log, then answer
 `espn_record_recommendation` with `kind: "roster"` and the result's `rec` copied verbatim, before rendering ([log](references/log.md)).
 
@@ -62,8 +59,6 @@ Judge the audit over the remaining weeks through the playoffs ([the long game](r
 - Consolidation trades to look for (`consolidation_candidates[]`) — the `espn-fantasy-football:trade` Skill evaluates any one of them.
 
 ## Guardrails specific to roster-audit
-- A droppable is judged by the drop test, never by "he is on the bench": the drop is priced over the remaining weeks and from a deep position before a thin one.
-- Never read a truncated pool read as covering a position it did not evaluate.
 - Handcuffs are valued per case — never "always roster your starter's backup".
 - Never move a `QUESTIONABLE`, `DOUBTFUL` or suspended player into IR.
 - Never activate a player the night before a waiver run while a claim is pending — the invalid roster fails the claim.

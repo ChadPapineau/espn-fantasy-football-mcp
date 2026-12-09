@@ -44,12 +44,10 @@ const SHARED = [
   "espn-vocabulary.md",
   "guardrails.md",
   "log.md",
-  "long-game.md",
   "orient.md",
   "output-template.md",
   "priority-waivers.md",
   "tool-outputs.md",
-  "usage-signals.md",
 ];
 
 describe("the committed bundle", () => {
@@ -60,7 +58,7 @@ describe("the committed bundle", () => {
     expect(r.skills).toEqual([...SKILLS]);
   });
 
-  it("has the shared references of plan 09 §4 (seven, plus the long-game pair), byte-identical in every Skill", () => {
+  it("has the seven shared references of plan 09 §4, byte-identical in every Skill", () => {
     const shared = readSharedRefs(path.join(ROOT, "skills"));
     expect(shared.errors).toEqual([]);
     expect([...shared.files.keys()].sort()).toEqual(SHARED);
