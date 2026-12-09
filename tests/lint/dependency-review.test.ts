@@ -19,7 +19,8 @@
 //    it only once a passing row reviews it.
 // 4. The majors declined on 2026-11-04 (Dependabot PRs 4 and 5) stay declined until their re-check
 //    trigger: .github/dependabot.yml ignores @types/node's semver-major updates (its major is held to
-//    the runtime's) and typescript's declined major only (a later major is proposed again).
+//    the runtime's) and typescript's declined major only (a later major is proposed again). It also
+//    holds hyparquet's minor and patch updates at 1.31.5 through the 2026 season (2026-12-09).
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -451,6 +452,20 @@ describe("the declined majors stay declined until their re-check trigger (.githu
       `- dependency-name: "typescript"\n        versions: ["${String(m)}.x"]`,
     );
     expect(major(pkg.devDependencies?.typescript)).toBeLessThan(m);
+  });
+
+  it("holds hyparquet's minor and patch updates through the season (majors still proposed)", () => {
+    expect(rule("hyparquet")).toBe(
+      '- dependency-name: "hyparquet"\n' +
+        '        update-types: ["version-update:semver-minor", "version-update:semver-patch"]',
+    );
+    // The hold covers the version the declined rows leave in place: the pin no passing row has moved.
+    expect(pkg.dependencies?.hyparquet).toBe("1.31.5");
+    expect(lock.packages["node_modules/hyparquet"]?.version).toBe("1.31.5");
+    // The rule carries its re-check trigger, so it is dropped once the season is over.
+    expect(npm).toMatch(
+      /hyparquet[\s\S]*Re-check trigger: the season's final week has been played/,
+    );
   });
 
   it("@types/node's declined major is above the runtime's", () => {

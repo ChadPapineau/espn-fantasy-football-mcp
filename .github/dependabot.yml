@@ -55,6 +55,18 @@ updates:
       # rule and evaluate 7.x again (tsc, lint, build, the suites, tsx and vitest).
       - dependency-name: "typescript"
         versions: ["7.x"]
+      # hyparquet (runtime, the nflverse parquet reader) is held at 1.31.5 through the 2026 fantasy
+      # season (owner's ruling, 2026-12-09): 1.32.0, 1.33.2 and 1.34.1 were each reviewed and
+      # declined (docs/plan/changelog.md "Reviews"), a parser change mid-playoffs is risk for no
+      # gain, and every bump moves plan 04 §2, runtime-allowlist.json and PREPARE_ALLOWED with it.
+      # Minor and patch only: a major is still proposed. GitHub's docs do not say whether an ignore
+      # rule also holds back a security update, so the backstops are the Dependabot alerts (read
+      # from the dependency graph, not from this file) and CI's runtime `npm audit --audit-level=high`,
+      # which fails the push gate. Re-check trigger: the season's final week has been played (early
+      # January 2027) — then drop this rule and apply the then-current hyparquet per the 2026-12-08
+      # hyparquet row's re-check column.
+      - dependency-name: "hyparquet"
+        update-types: ["version-update:semver-minor", "version-update:semver-patch"]
     groups:
       npm-minor-and-patch:
         patterns: ["*"]
