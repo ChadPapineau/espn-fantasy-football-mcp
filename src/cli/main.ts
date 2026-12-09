@@ -34,7 +34,7 @@ import {
   transactionsAppend,
   transactionsBackfill,
 } from "./snapshot.js";
-import { childEnv, makeRun, runSelfUpdate, type Run } from "./self-update.js";
+import { childEnvs, makeRun, runSelfUpdate, scratchHomeOf, type Run } from "./self-update.js";
 import { smoke } from "./smoke.js";
 import { status } from "./status.js";
 import { errorText, openStore } from "./store-access.js";
@@ -594,7 +594,9 @@ export async function main(
           home: io.home,
           execPath: io.execPath,
           pid: io.pid,
-          run: deps.selfUpdateRun ?? makeRun(childEnv(io.execPath, io.home, io.env)),
+          run:
+            deps.selfUpdateRun ??
+            makeRun(childEnvs(io.execPath, io.home, scratchHomeOf(config.cacheDir), io.env)),
           fetch: io.fetch ?? ((url, init) => fetch(url, init)),
           clock: io.clock,
           log,

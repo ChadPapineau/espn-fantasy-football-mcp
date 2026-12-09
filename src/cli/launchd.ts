@@ -290,8 +290,9 @@ export const JOBS: readonly LaunchdJob[] = Object.freeze([
   },
   {
     // OPT-IN (owner decision 2026-12-09): fast-forwards the runtime clone to a CI-green main, stages
-    // and smoke-tests it first, rolls back on failure (src/cli/self-update.ts). Minute :50 is free of
-    // every other job (they use :00 :05 :10 :15 :30 :45), so no job reads dist/ mid-swap at 04:50
+    // and smoke-tests it first, rolls back on failure (src/cli/self-update.ts). Minute :50 is no
+    // other job's start minute (they use :00 :05 :10 :15 :30 :45); a job still running from an
+    // earlier wake, or the Desktop server, can still load a file between the two renames of a swap
     name: "self-update",
     argv: ["self-update", "--notify"],
     description:

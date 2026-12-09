@@ -8,11 +8,13 @@
 // notification, state recorded, a second run a no-op), the doctor line, and that no child sees a
 // token, cookie or the parent's environment.
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -40,18 +42,26 @@ import {
   checkCi,
   ciRunsUrl,
   ciVerdictOf,
-  childEnv,
-  cleanDistDebris,
+  APPLYING_FILE,
+  GIT_CONFIG_ARGS,
+  STAMP_FILE,
+  childEnvs,
+  cleanSwapDebris,
+  distStampMismatch,
+  isSshOrigin,
+  readApplyMarker,
+  writeApplyMarker,
   getJson,
   isCanonicalOrigin,
   makeRun,
   manualFix,
   npmCliFor,
-  restoreDist,
+  pidAlive,
+  restoreDir,
   runSelfUpdate,
   selfUpdateDoctorLine,
   sha7,
-  swapDist,
+  swapDir,
   workDirOf,
   type Run,
   type SelfUpdateDeps,
@@ -77,7 +87,11 @@ interface Call {
   readonly file: string;
   readonly args: readonly string[];
   readonly cwd: string;
+  readonly sshAgent: boolean;
 }
+
+/** `-C <root>` plus the fixed git configuration. */
+const PREFIX_LEN = 2 + GIT_CONFIG_ARGS.length;
 
 interface Sim {
   inside?: string;
@@ -91,7 +105,8 @@ interface Sim {
   dirty?: string;
   lockChanged?: boolean;
   /** Step keys that exit 1: wt-add, stage-npm-ci, stage-build, stage-smoke, stage-version, merge,
-   *  merge-moves (merge exits 1 but HEAD moved), apply-npm-ci, apply-smoke, reset, rb-npm-ci, rb-smoke. */
+   *  merge-moves (merge exits 1 but HEAD moved), apply-smoke, reset, rb-smoke; apply-throw: the
+   *  apply smoke throws (a kill mid-apply). */
   fail?: readonly string[];
   /** Build produces no dist/cli.js. */
   noEntry?: boolean;
@@ -144,6 +159,9 @@ function world(sim: Sim = {}, fetchFn?: FetchLike, notify = true): World {
   mkdirSync(path.join(root, "dist", "chat-plugin"), { recursive: true });
   writeFileSync(path.join(root, "dist", "cli.js"), "old");
   writeFileSync(path.join(root, "dist", "chat-plugin", "plugin.zip"), "owner-made");
+  writeFileSync(path.join(root, "dist", "stray.js"), "old top-level");
+  mkdirSync(path.join(root, "node_modules", "pkg"), { recursive: true });
+  writeFileSync(path.join(root, "node_modules", "pkg", "index.js"), "old");
   mkdirSync(path.join(root, "tests", "smoke"), { recursive: true });
   writeFileSync(path.join(root, "tests", "smoke", "run-smoke.mjs"), "");
   const nodeDir = path.join(sb.dir, "node");
@@ -163,9 +181,9 @@ function world(sim: Sim = {}, fetchFn?: FetchLike, notify = true): World {
     stderr: "",
   });
   const run: Run = (file, args, opts) => {
-    calls.push({ file, args: [...args], cwd: opts.cwd });
+    calls.push({ file, args: [...args], cwd: opts.cwd, sshAgent: opts.sshAgent === true });
     if (file === GIT) {
-      const a = args.slice(6);
+      const a = args.slice(PREFIX_LEN);
       const sub = a.join(" ");
       if (sub === "rev-parse --is-inside-work-tree")
         return Promise.resolve(res(0, `${sim.inside ?? "true"}\n`));
@@ -217,9 +235,11 @@ function world(sim: Sim = {}, fetchFn?: FetchLike, notify = true): World {
           : "apply";
       if (args[0] === npmCliFor(execPath)) {
         if (args[1] === "ci") {
-          const key = inStage ? "stage-npm-ci" : phase === "rb" ? "rb-npm-ci" : "apply-npm-ci";
-          if (phase === "rb") state.rolledBack = true;
-          return Promise.resolve(res(fails.has(key) ? 1 : 0));
+          if (!inStage) return Promise.resolve(res(99)); // never in the live clone
+          if (fails.has("stage-npm-ci")) return Promise.resolve(res(1));
+          mkdirSync(path.join(opts.cwd, "node_modules", "pkg"), { recursive: true });
+          writeFileSync(path.join(opts.cwd, "node_modules", "pkg", "index.js"), "new");
+          return Promise.resolve(res(0));
         }
         if (args[1] === "run" && args[2] === "build") {
           if (fails.has("stage-build")) return Promise.resolve(res(2));
@@ -240,6 +260,8 @@ function world(sim: Sim = {}, fetchFn?: FetchLike, notify = true): World {
       }
       if (entry.endsWith("run-smoke.mjs")) {
         const key = inStage ? "stage-smoke" : phase === "rb" ? "rb-smoke" : "apply-smoke";
+        if (key === "apply-smoke" && fails.has("apply-throw"))
+          return Promise.reject(new Error("killed"));
         return Promise.resolve(res(fails.has(key) ? 1 : 0));
       }
     }
@@ -299,13 +321,15 @@ const distText = (w: World): string => readFileSync(path.join(w.root, "dist", "c
 const result = (w: World): string | null =>
   stateToken(readJobState(w.cacheDir), "selfupdate.result");
 const gitSubs = (w: World): string[] =>
-  w.calls.filter((c) => c.file === GIT).map((c) => c.args.slice(6).join(" "));
+  w.calls.filter((c) => c.file === GIT).map((c) => c.args.slice(PREFIX_LEN).join(" "));
 const stageDirs = (w: World): string[] =>
   existsSync(workDirOf(w.cacheDir))
     ? readdirSync(workDirOf(w.cacheDir)).filter((n) => n.startsWith("stage-"))
     : [];
-const debris = (w: World): string[] =>
-  readdirSync(w.root).filter((n) => n.startsWith(".eff-dist-"));
+const debris = (w: World): string[] => readdirSync(w.root).filter((n) => n.startsWith(".eff-"));
+const nmText = (w: World): string =>
+  readFileSync(path.join(w.root, "node_modules", "pkg", "index.js"), "utf8");
+const marker = (w: World): string => path.join(workDirOf(w.cacheDir), APPLYING_FILE);
 
 describe("isCanonicalOrigin", () => {
   it("accepts exactly the canonical https and ssh forms", () => {
@@ -380,27 +404,59 @@ describe("refusals (exit 0, recorded, no notification)", () => {
     expect(r.result).toBe("no_npm");
     expect(r.code).toBe(0);
   });
-  it("a lock another run holds → exit 0, nothing run; a stale lock is broken", async () => {
+  it("a lock a live run holds → exit 0, nothing run; a dead owner's lock is broken", async () => {
     const w = world();
     mkdirSync(workDirOf(w.cacheDir), { recursive: true });
     const lock = path.join(workDirOf(w.cacheDir), "lock");
-    writeFileSync(lock, "1\n");
-    expect(await runSelfUpdate(w.deps)).toEqual({ result: "locked", code: 0 });
+    writeFileSync(lock, "777\n");
+    const alive = (pid: number): boolean => pid === 777;
+    expect(await runSelfUpdate({ ...w.deps, isAlive: alive })).toEqual({
+      result: "locked",
+      code: 0,
+    });
     expect(w.calls).toEqual([]);
-    expect(existsSync(lock)).toBe(true);
+    expect(readFileSync(lock, "utf8")).toBe("777\n");
+    // an old mtime alone never breaks a live owner's lock
     const old = (Date.now() - 4 * 60 * 60 * 1000) / 1000;
     utimesSync(lock, old, old);
-    expect((await runSelfUpdate(w.deps)).result).toBe("updated");
+    expect((await runSelfUpdate({ ...w.deps, isAlive: alive })).result).toBe("locked");
+    // the owner died: broken, the run proceeds, the lock is released afterwards
+    expect((await runSelfUpdate({ ...w.deps, isAlive: () => false })).result).toBe("updated");
     expect(existsSync(lock)).toBe(false);
+    expect(readdirSync(workDirOf(w.cacheDir)).filter((n) => n.startsWith("lock"))).toEqual([]);
   });
-  it("acquireLock: exclusive, released, refuses a work dir that cannot hold it", () => {
+  it("acquireLock: exclusive, 0600 with our pid, released only while still ours", () => {
     sb = sandbox({ create: true });
+    const lock = path.join(sb.cacheDir, "lock");
     const rel = acquireLock(sb.cacheDir, 1);
     expect(rel).not.toBeNull();
-    expect(acquireLock(sb.cacheDir, 2)).toBeNull();
+    expect(readFileSync(lock, "utf8")).toBe("1\n");
+    expect(statSync(lock).mode & 0o777).toBe(0o600);
+    expect(acquireLock(sb.cacheDir, 2, () => true)).toBeNull();
     rel?.();
-    expect(acquireLock(sb.cacheDir, 3)).not.toBeNull();
+    expect(existsSync(lock)).toBe(false);
+    // a release after another run took the lock leaves that run's lock alone
+    const mine = acquireLock(sb.cacheDir, 3);
+    rmSync(lock);
+    writeFileSync(lock, "4\n");
+    mine?.();
+    expect(readFileSync(lock, "utf8")).toBe("4\n");
+    rmSync(lock);
     expect(acquireLock(path.join(sb.dir, "missing", "dir"), 1)).toBeNull();
+  });
+  it("acquireLock: an unreadable owner is broken only once stale; pidAlive sees this process", () => {
+    sb = sandbox({ create: true });
+    const lock = path.join(sb.cacheDir, "lock");
+    writeFileSync(lock, "garbage");
+    expect(acquireLock(sb.cacheDir, 5, () => false)).toBeNull();
+    const old = (Date.now() - 4 * 60 * 60 * 1000) / 1000;
+    utimesSync(lock, old, old);
+    const rel = acquireLock(sb.cacheDir, 5, () => false);
+    expect(rel).not.toBeNull();
+    expect(readFileSync(lock, "utf8")).toBe("5\n");
+    rel?.();
+    expect(pidAlive(process.pid)).toBe(true);
+    expect(pidAlive(2 ** 30)).toBe(false);
   });
   it("the hold left by a failed rollback stops every run until it is deleted", async () => {
     const w = world();
@@ -457,7 +513,7 @@ describe("fetch, up to date, diverged, local edits", () => {
     expect(w.fetchUrls).toEqual([]);
     const status = gitSubs(w).find((s) => s.startsWith("status"));
     expect(status).toBe(
-      "status --porcelain=v1 --untracked-files=no -- src package.json package-lock.json tsconfig.json tsconfig.build.json",
+      "status --porcelain=v1 --untracked-files=all -- src package.json package-lock.json tsconfig.json tsconfig.build.json",
     );
   });
 });
@@ -734,12 +790,17 @@ describe("staging failures leave the clone untouched and remove the worktree", (
     ]);
     expect(npm[0]?.cwd).toContain(workDirOf(w.cacheDir));
     expect(npm[1]?.args.slice(1)).toEqual(["run", "build", "--ignore-scripts"]);
-    expect(npm).toHaveLength(2); // the lock did not change: no npm ci in the clone
+    expect(npm).toHaveLength(2);
+    expect(
+      w.calls.filter(
+        (c) => c.cwd === w.root && c.file !== GIT && c.args[0] === npmCliFor(w.execPath),
+      ),
+    ).toEqual([]);
   });
 });
 
 describe("apply and rollback", () => {
-  it("success: fast-forward, dist swapped (owner entries kept), smoke, one notification, state recorded", async () => {
+  it("success: fast-forward, dist swapped and stamped (only chat-plugin carried), smoke, one notification, state recorded", async () => {
     const w = world();
     expect(await runSelfUpdate(w.deps)).toEqual({ result: "updated", code: 0 });
     expect(w.state.head).toBe(NEW);
@@ -748,8 +809,14 @@ describe("apply and rollback", () => {
     expect(readFileSync(path.join(w.root, "dist", "chat-plugin", "plugin.zip"), "utf8")).toBe(
       "owner-made",
     );
+    expect(existsSync(path.join(w.root, "dist", "stray.js"))).toBe(false);
+    expect(readFileSync(path.join(w.root, "dist", STAMP_FILE), "utf8")).toBe(`${NEW}\n`);
+    // the lock did not change: node_modules untouched
+    expect(nmText(w)).toBe("old");
+    expect(existsSync(path.join(w.root, "node_modules", STAMP_FILE))).toBe(false);
     expect(debris(w)).toEqual([]);
     expect(stageDirs(w)).toEqual([]);
+    expect(existsSync(marker(w))).toBe(false);
     expect(gitSubs(w)).toContain(`merge --ff-only --quiet ${NEW}`);
     expect(gitSubs(w).some((s) => /reset --hard|stash|checkout|clean/.test(s))).toBe(false);
     expect(w.notes).toEqual([
@@ -763,20 +830,22 @@ describe("apply and rollback", () => {
     expect(st["selfupdate.head"]).toBe(sha7(NEW));
     expect(st[`run.${SELF_UPDATE_JOB}.ok`]).toBe(1);
     expect(st["selfupdate.updated_at"]).toBe(Date.parse(NOW));
-    // the next run on the same target is a no-op
+    // the next run on the same target is a no-op (the stamp agrees with HEAD)
     w.calls.length = 0;
     expect(await runSelfUpdate(w.deps)).toEqual({ result: "up_to_date", code: 0 });
     expect(w.notes).toHaveLength(1);
     expect(w.calls.filter((c) => c.file !== GIT)).toEqual([]);
   });
-  it("a changed lockfile runs npm ci --ignore-scripts in the clone after the merge", async () => {
+  it("a changed lockfile swaps in the staged node_modules (stamped) — never an install in the live clone", async () => {
     const w = world({ lockChanged: true });
     expect((await runSelfUpdate(w.deps)).result).toBe("updated");
+    expect(nmText(w)).toBe("new");
+    expect(readFileSync(path.join(w.root, "node_modules", STAMP_FILE), "utf8")).toBe(`${NEW}\n`);
     const cloneNpm = w.calls.filter((c) => c.cwd === w.root && c.args[0] === npmCliFor(w.execPath));
-    expect(cloneNpm.map((c) => c.args[1])).toEqual(["ci"]);
-    expect(cloneNpm[0]?.args).toContain("--ignore-scripts");
+    expect(cloneNpm).toEqual([]);
+    expect(debris(w)).toEqual([]);
   });
-  it("merge refused (conflicting local edits) → nothing changed, no rollback, notified", async () => {
+  it("merge refused (conflicting local edits) → nothing changed, no rollback, marker gone, notified", async () => {
     const w = world({ fail: ["merge"] });
     expect(await runSelfUpdate(w.deps)).toEqual({ result: "merge_refused", code: 1 });
     expect(w.state.head).toBe(OLD);
@@ -784,18 +853,21 @@ describe("apply and rollback", () => {
     expect(gitSubs(w).some((s) => s.startsWith("reset"))).toBe(false);
     expect(w.notes[0]?.text).toContain("local edits conflict");
     expect(stageDirs(w)).toEqual([]);
+    expect(existsSync(marker(w))).toBe(false);
   });
   for (const [failedAt, sim] of [
     ["smoke", { fail: ["apply-smoke"] }],
-    ["npm_ci", { fail: ["apply-npm-ci"], lockChanged: true }],
+    ["smoke", { fail: ["apply-smoke"], lockChanged: true }],
     ["merge", { fail: ["merge-moves"] }],
   ] as const) {
-    it(`apply fails at ${failedAt} → rolled back with reset --keep, dist restored`, async () => {
+    it(`apply fails at ${failedAt} (${JSON.stringify(sim)}) → rolled back by reset --keep and renames, no network`, async () => {
       const w = world(sim);
       expect(await runSelfUpdate(w.deps)).toEqual({ result: "rolled_back", code: 1 });
       expect(w.state.head).toBe(OLD);
       expect(gitSubs(w)).toContain(`reset --keep ${OLD}`);
       expect(distText(w)).toBe("old");
+      expect(nmText(w)).toBe("old");
+      expect(existsSync(path.join(w.root, "dist", "stray.js"))).toBe(true);
       expect(existsSync(path.join(w.root, "dist", "chat-plugin", "plugin.zip"))).toBe(true);
       expect(debris(w)).toEqual([]);
       expect(w.notes).toEqual([
@@ -805,15 +877,26 @@ describe("apply and rollback", () => {
         },
       ]);
       expect(existsSync(path.join(workDirOf(w.cacheDir), HOLD_FILE))).toBe(false);
+      expect(existsSync(marker(w))).toBe(false);
       expect(stageDirs(w)).toEqual([]);
+      // the rollback ran no install: the only npm calls are the staged ones
+      expect(
+        w.calls.filter((c) => c.cwd === w.root && c.args[0] === npmCliFor(w.execPath)),
+      ).toEqual([]);
     });
   }
+  it("a rollback with no previous dist puts the new dist aside (no new build next to the old source)", async () => {
+    const w = world({ fail: ["apply-smoke"] });
+    rmSync(path.join(w.root, "dist"), { recursive: true });
+    expect((await runSelfUpdate(w.deps)).result).toBe("rolled_back");
+    expect(existsSync(path.join(w.root, "dist"))).toBe(false);
+    expect(debris(w)).toEqual([]);
+  });
   for (const [rbAt, sim] of [
     ["reset", { fail: ["apply-smoke", "reset"] }],
-    ["npm_ci", { fail: ["apply-smoke", "rb-npm-ci"], lockChanged: true }],
     ["smoke", { fail: ["apply-smoke", "rb-smoke"] }],
   ] as const) {
-    it(`rollback fails at ${rbAt} → loud alarm with the exact fix, the job held`, async () => {
+    it(`rollback fails at ${rbAt} → loud alarm with the exact fix, the job held, marker gone`, async () => {
       const w = world(sim);
       expect(await runSelfUpdate(w.deps)).toEqual({ result: "rollback_failed", code: 1 });
       expect(w.notes).toHaveLength(1);
@@ -825,24 +908,28 @@ describe("apply and rollback", () => {
       expect(w.notes[0]?.text.length).toBeLessThanOrEqual(200);
       const hold = readFileSync(path.join(workDirOf(w.cacheDir), HOLD_FILE), "utf8");
       expect(hold).toContain(manualFix(w.root, sb.dir, OLD));
+      expect(statSync(path.join(workDirOf(w.cacheDir), HOLD_FILE)).mode & 0o777).toBe(0o600);
       expect(w.out.join("\n")).toContain("cd ~/clone && git reset --keep");
+      expect(existsSync(marker(w))).toBe(false);
       // held from now on, without a second notification
       expect((await runSelfUpdate(w.deps)).result).toBe("held");
       expect(w.notes).toHaveLength(1);
-      const line = selfUpdateDoctorLine(readJobState(w.cacheDir));
-      expect(line?.status).toBe("fail");
+      expect(selfUpdateDoctorLine(readJobState(w.cacheDir))?.status).toBe("fail");
     });
   }
-  it("a dist swap that fails rolls back (the stale next dir cannot be created)", async () => {
+  it("a swap that cannot write next to the live tree fails at dist_swap and rolls back", async () => {
     const w = world();
-    // dist/ is a file: the carry-over readdir throws inside the swap
-    const dist = path.join(w.root, "dist");
-    rmSync(dist, { recursive: true });
-    writeFileSync(dist, "not a dir");
-    const r = await runSelfUpdate(w.deps);
-    expect(r.result).toBe("rolled_back");
-    expect(w.notes[0]?.text).toContain("failed at dist_swap");
-    expect(readFileSync(dist, "utf8")).toBe("not a dir");
+    chmodSync(w.root, 0o555);
+    try {
+      const r = await runSelfUpdate(w.deps);
+      expect(r).toEqual({ result: "rolled_back", code: 1 });
+      expect(w.notes[0]?.text).toContain("failed at dist_swap");
+      expect(w.state.head).toBe(OLD);
+      expect(distText(w)).toBe("old");
+    } finally {
+      chmodSync(w.root, 0o755);
+    }
+    expect(debris(w)).toEqual([]);
   });
   it("a manual run without --notify notifies nothing but still records", async () => {
     const w = world({ ancestor: 1 }, undefined, false);
@@ -852,35 +939,150 @@ describe("apply and rollback", () => {
   });
 });
 
-describe("the dist swap helpers", () => {
-  it("swapDist without an old dist, restoreDist(null) is a no-op, debris cleaned (a lone prev kept)", () => {
+describe("an interrupted apply (item: killed mid-apply)", () => {
+  it("a throw mid-apply leaves the APPLYING marker; the next run rolls back first, then stops", async () => {
+    const w = world({ fail: ["apply-throw"], lockChanged: true });
+    expect((await runSelfUpdate(w.deps)).result).toBe("error");
+    expect(existsSync(marker(w))).toBe(true);
+    expect(statSync(marker(w)).mode & 0o777).toBe(0o600);
+    expect(w.state.head).toBe(NEW);
+    expect(distText(w)).toBe("new");
+    expect(nmText(w)).toBe("new");
+    // the next run (no longer killed): rollback before any fetch
+    const sims = w.calls.length;
+    const again = await runSelfUpdate({ ...w.deps });
+    expect(again).toEqual({ result: "rolled_back", code: 1 });
+    expect(gitSubs({ ...w, calls: w.calls.slice(sims) }).some((x) => x.startsWith("fetch"))).toBe(
+      false,
+    );
+    expect(w.state.head).toBe(OLD);
+    expect(distText(w)).toBe("old");
+    expect(nmText(w)).toBe("old");
+    expect(existsSync(marker(w))).toBe(false);
+    expect(debris(w)).toEqual([]);
+    expect(w.notes.at(-1)?.text).toContain(
+      `interrupted update to ${sha7(NEW)} rolled back to ${sha7(OLD)}`,
+    );
+  });
+  it("a recovery that cannot reset holds the job", async () => {
+    const w = world({ fail: ["reset"] });
+    mkdirSync(workDirOf(w.cacheDir), { recursive: true });
+    writeApplyMarker(workDirOf(w.cacheDir), { head: OLD, target: NEW, tag: "bbbbbbb-1-2" });
+    w.state.head = NEW;
+    expect((await runSelfUpdate(w.deps)).result).toBe("rollback_failed");
+    expect(existsSync(path.join(workDirOf(w.cacheDir), HOLD_FILE))).toBe(true);
+    expect(existsSync(marker(w))).toBe(false);
+    expect(w.notes[0]?.text).toContain("ROLLBACK FAILED at reset");
+  });
+  it("an unreadable marker holds the job (never guesses)", async () => {
+    const w = world();
+    mkdirSync(workDirOf(w.cacheDir), { recursive: true });
+    writeFileSync(marker(w), "../../etc x y\n");
+    expect((await runSelfUpdate(w.deps)).result).toBe("rollback_failed");
+    expect(existsSync(path.join(workDirOf(w.cacheDir), HOLD_FILE))).toBe(true);
+    expect(gitSubs(w).some((x) => x.startsWith("reset"))).toBe(false);
+  });
+  it("the marker is O_EXCL and strictly parsed", () => {
+    sb = sandbox({ create: true });
+    const m = { head: OLD, target: NEW, tag: "bbbbbbb-42-1700000000000" };
+    expect(readApplyMarker(sb.cacheDir)).toBeNull();
+    writeApplyMarker(sb.cacheDir, m);
+    expect(readApplyMarker(sb.cacheDir)).toEqual(m);
+    expect(() => {
+      writeApplyMarker(sb.cacheDir, m);
+    }).toThrow();
+    for (const bad of [
+      `${OLD} ${NEW}`,
+      `${OLD} ${NEW} ../x`,
+      `${OLD} ${NEW} ${m.tag} extra`,
+      `${OLD.slice(1)} ${NEW} ${m.tag}`,
+    ]) {
+      writeFileSync(path.join(sb.cacheDir, APPLYING_FILE), bad);
+      expect(readApplyMarker(sb.cacheDir), bad).toBe("malformed");
+    }
+  });
+  it("up to date with a dist stamped for another commit → held (dist_mismatch); the owner's own rebuild is accepted", async () => {
+    const w = world({ target: OLD });
+    writeFileSync(path.join(w.root, "dist", STAMP_FILE), `${OTHER}\n`);
+    const past = (Date.now() - 60_000) / 1000;
+    utimesSync(path.join(w.root, "dist", "cli.js"), past, past);
+    expect(await runSelfUpdate(w.deps)).toEqual({ result: "dist_mismatch", code: 1 });
+    expect(existsSync(path.join(workDirOf(w.cacheDir), HOLD_FILE))).toBe(true);
+    expect(w.notes[0]?.text).toContain(`dist/ does not match HEAD ${sha7(OLD)}`);
+    rmSync(path.join(workDirOf(w.cacheDir), HOLD_FILE));
+    // the owner rebuilt by hand: dist/cli.js is newer than the stamp
+    const future = (Date.now() + 60_000) / 1000;
+    utimesSync(path.join(w.root, "dist", "cli.js"), future, future);
+    expect((await runSelfUpdate(w.deps)).result).toBe("up_to_date");
+  });
+  it("distStampMismatch: no dist / no stamp → fine; stamp but no cli.js → mismatch", () => {
+    sb = sandbox({ create: true });
+    const root = path.join(sb.dir, "r");
+    mkdirSync(root);
+    expect(distStampMismatch(root, OLD)).toBe(false);
+    mkdirSync(path.join(root, "dist"));
+    expect(distStampMismatch(root, OLD)).toBe(true);
+    writeFileSync(path.join(root, "dist", "cli.js"), "x");
+    expect(distStampMismatch(root, OLD)).toBe(false);
+    writeFileSync(path.join(root, "dist", STAMP_FILE), `${OLD}\n`);
+    expect(distStampMismatch(root, OLD)).toBe(false);
+    const past = (Date.now() - 60_000) / 1000;
+    utimesSync(path.join(root, "dist", "cli.js"), past, past);
+    expect(distStampMismatch(root, NEW)).toBe(true);
+  });
+});
+
+describe("the swap helpers", () => {
+  it("swapDir without an old tree; restoreDir puts a tree it stamped aside; debris cleaned (a lone prev kept)", () => {
     sb = sandbox({ create: true });
     const root = path.join(sb.dir, "r");
     const staged = path.join(sb.dir, "s");
     mkdirSync(staged, { recursive: true });
     mkdirSync(root);
     writeFileSync(path.join(staged, "cli.js"), "x");
-    expect(swapDist(root, staged, "t")).toBeNull();
+    expect(swapDir(root, "dist", staged, "t", NEW)).toBeNull();
     expect(readFileSync(path.join(root, "dist", "cli.js"), "utf8")).toBe("x");
-    restoreDist(root, null, "t");
+    // a tree stamped for another target is left alone
+    restoreDir(root, "dist", "t", OTHER);
+    expect(existsSync(path.join(root, "dist"))).toBe(true);
+    restoreDir(root, "dist", "t", NEW);
+    expect(existsSync(path.join(root, "dist"))).toBe(false);
+    restoreDir(root, "node_modules", "t", NEW);
+    mkdirSync(path.join(root, "dist"));
     mkdirSync(path.join(root, ".eff-dist-next-z"));
     mkdirSync(path.join(root, ".eff-dist-prev-z"));
-    cleanDistDebris(root);
-    expect(readdirSync(root)).toEqual(["dist"]);
-    rmSync(path.join(root, "dist"), { recursive: true });
-    mkdirSync(path.join(root, ".eff-dist-prev-y"));
-    cleanDistDebris(root);
-    expect(readdirSync(root)).toEqual([".eff-dist-prev-y"]);
-    cleanDistDebris(path.join(sb.dir, "nope"));
+    mkdirSync(path.join(root, ".eff-node_modules-prev-z"));
+    cleanSwapDebris(root);
+    // dist exists: its prev is debris; node_modules is gone: its prev is kept for the owner
+    expect(readdirSync(root).sort()).toEqual([".eff-node_modules-prev-z", "dist"]);
+    cleanSwapDebris(path.join(sb.dir, "nope"));
   });
-  it("a missing staged dist throws and leaves dist/ in place", () => {
+  it("carry-over is the allow-list only; a missing staged tree throws and leaves the live one", () => {
     sb = sandbox({ create: true });
     const root = path.join(sb.dir, "r");
-    mkdirSync(path.join(root, "dist"), { recursive: true });
+    const staged = path.join(sb.dir, "s");
+    mkdirSync(path.join(root, "dist", "chat-plugin"), { recursive: true });
+    mkdirSync(path.join(root, "dist", "skills-copy"), { recursive: true });
     writeFileSync(path.join(root, "dist", "cli.js"), "old");
-    expect(() => swapDist(root, path.join(sb.dir, "missing"), "t")).toThrow();
+    mkdirSync(staged);
+    writeFileSync(path.join(staged, "cli.js"), "new");
+    expect(() => swapDir(root, "dist", path.join(sb.dir, "missing"), "t", NEW)).toThrow();
     expect(readFileSync(path.join(root, "dist", "cli.js"), "utf8")).toBe("old");
     expect(readdirSync(root)).toEqual(["dist"]);
+    const prev = swapDir(root, "dist", staged, "t", NEW, ["chat-plugin", "absent"]);
+    expect(prev).not.toBeNull();
+    expect(readdirSync(path.join(root, "dist")).sort()).toEqual([
+      STAMP_FILE,
+      "chat-plugin",
+      "cli.js",
+    ]);
+    restoreDir(root, "dist", "t", NEW);
+    expect(readFileSync(path.join(root, "dist", "cli.js"), "utf8")).toBe("old");
+    expect(readdirSync(path.join(root, "dist")).sort()).toEqual([
+      "chat-plugin",
+      "cli.js",
+      "skills-copy",
+    ]);
   });
 });
 
@@ -894,16 +1096,35 @@ describe("the child processes", () => {
       expect(path.isAbsolute(c.cwd)).toBe(true);
     }
     expect(npmCliFor("/opt/node/bin/node")).toBe("/opt/node/lib/node_modules/npm/bin/npm-cli.js");
-    // every git call disables hooks and fsmonitor (nothing the pulled tree ships runs through git)
+    // every git call: no hooks, no fsmonitor, no credential helper, an askpass that says nothing
     for (const c of w.calls.filter((x) => x.file === GIT))
-      expect(c.args.slice(0, 6)).toEqual([
+      expect(c.args.slice(0, PREFIX_LEN)).toEqual([
         "-C",
         w.root,
         "-c",
         "core.hooksPath=/dev/null",
         "-c",
         "core.fsmonitor=false",
+        "-c",
+        "credential.helper=",
+        "-c",
+        "core.askPass=true",
       ]);
+  });
+  it("only the fetch from an ssh origin may use the ssh agent", async () => {
+    const https = world();
+    await runSelfUpdate(https.deps);
+    expect(https.calls.filter((c) => c.sshAgent)).toEqual([]);
+    sb.cleanup();
+    const ssh = world({ origin: `git@github.com:${CANONICAL_REPO}.git` });
+    await runSelfUpdate(ssh.deps);
+    const agent = ssh.calls.filter((c) => c.sshAgent);
+    expect(agent).toHaveLength(1);
+    expect(agent[0]?.file).toBe(GIT);
+    expect(agent[0]?.args.slice(PREFIX_LEN)[0]).toBe("fetch");
+    expect(isSshOrigin(`ssh://git@github.com/${CANONICAL_REPO}`)).toBe(true);
+    expect(isSshOrigin(REPO_URL)).toBe(false);
+    expect(isSshOrigin("git@evil.example:x/y")).toBe(false);
   });
   it("no argv carries a token, a cookie or a credential", async () => {
     const w = world({ lockChanged: true, fail: ["apply-smoke"] });
@@ -913,9 +1134,9 @@ describe("the child processes", () => {
       /espn_s2|swid|cookie|token|password|ghp_|github_pat_|bearer|authorization/i,
     );
   });
-  it("childEnv is built, not inherited: no EFF_/ESPN_/token keys; PATH starts at node's directory", () => {
+  it("childEnvs: built, not inherited; git keeps HOME but no agent; tools get a scratch HOME and no agent", () => {
     sb = sandbox();
-    const env = childEnv("/opt/node/bin/node", "/h/x", {
+    const e = childEnvs("/opt/node/bin/node", "/h/x", "/h/x/.cache/su/home", {
       ESPN_S2: "secret",
       SWID: "{x}",
       GITHUB_TOKEN: "ghp_x",
@@ -924,27 +1145,42 @@ describe("the child processes", () => {
       SSH_AUTH_SOCK: "/tmp/agent.sock",
       PATH: "/evil/bin",
     });
-    expect(env.PATH?.split(":")[0]).toBe("/opt/node/bin");
-    expect(env.PATH).not.toContain("/evil");
-    expect(env.HOME).toBe("/h/x");
-    expect(env.TMPDIR).toBe("/tmp/t/");
-    expect(env.SSH_AUTH_SOCK).toBe("/tmp/agent.sock");
-    expect(env.GIT_TERMINAL_PROMPT).toBe("0");
-    expect(env.npm_config_ignore_scripts).toBe("true");
-    expect(Object.keys(env).some((k) => /^(EFF_|ESPN_|SWID|GITHUB_TOKEN)/.test(k))).toBe(false);
-    expect(
-      childEnv("/n/bin/node", "/h", { TMPDIR: "relative", SSH_AUTH_SOCK: "/a b" }).TMPDIR,
-    ).toBeUndefined();
+    expect(e.sshAuthSock).toBe("/tmp/agent.sock");
+    for (const env of [e.git, e.tools]) {
+      expect(env.PATH).not.toContain("/evil");
+      expect(env.TMPDIR).toBe("/tmp/t/");
+      expect(
+        Object.keys(env).some((k) => /^(EFF_|ESPN_|SWID|GITHUB_TOKEN|SSH_AUTH_SOCK)/.test(k)),
+      ).toBe(false);
+    }
+    expect(e.git.HOME).toBe("/h/x");
+    expect(e.git.GIT_TERMINAL_PROMPT).toBe("0");
+    expect(e.git.GIT_CONFIG_NOSYSTEM).toBe("1");
+    expect(e.git.GIT_ASKPASS).toBe("/usr/bin/true");
+    expect(e.tools.HOME).toBe("/h/x/.cache/su/home");
+    expect(e.tools.PATH?.split(":")[0]).toBe("/opt/node/bin");
+    expect(e.tools.npm_config_cache).toBe("/h/x/.npm");
+    expect(e.tools.npm_config_ignore_scripts).toBe("true");
+    const bare = childEnvs("/n/bin/node", "/h", "/s", {
+      TMPDIR: "relative",
+      SSH_AUTH_SOCK: "/a b",
+    });
+    expect(bare.tools.TMPDIR).toBeUndefined();
+    expect(bare.sshAuthSock).toBeNull();
   });
-  it("makeRun runs a real child with the built env and reports exit codes and kills", async () => {
+  it("makeRun gives a non-git child the tools env only (no agent, even when asked) and reports codes and kills", async () => {
     sb = sandbox();
-    const run = makeRun({ PATH: "/usr/bin:/bin", ONLY: "this" });
+    const run = makeRun({
+      git: { PATH: "/usr/bin:/bin", WHO: "git" },
+      tools: { PATH: "/usr/bin:/bin", WHO: "tools" },
+      sshAuthSock: "/tmp/agent.sock",
+    });
     const ok = await run(
       process.execPath,
-      ["-e", "process.stdout.write(String(process.env.ONLY)+':'+String(process.env.HOME))"],
-      { cwd: sb.dir, timeoutMs: 10_000 },
+      ["-e", "process.stdout.write(String(process.env.WHO)+':'+String(process.env.SSH_AUTH_SOCK))"],
+      { cwd: sb.dir, timeoutMs: 10_000, sshAgent: true },
     );
-    expect(ok).toEqual({ code: 0, stdout: "this:undefined", stderr: "" });
+    expect(ok).toEqual({ code: 0, stdout: "tools:undefined", stderr: "" });
     const bad = await run(process.execPath, ["-e", "process.exit(3)"], {
       cwd: sb.dir,
       timeoutMs: 10_000,
@@ -1065,5 +1301,41 @@ describe("doctor #11", () => {
     expect(bad.fix).toContain("self-update/HOLD");
     updateJobState(config.cacheDir, { "selfupdate.result": "diverged" });
     expect((await checkLaunchd(io, config, null)).status).toBe("warn");
+  });
+});
+
+describe("review items: untracked build inputs, a finish that cannot record", () => {
+  it("an untracked file under src/ refuses the update like an edit (it would vanish from dist)", async () => {
+    const w = world({ dirty: "?? src/cli/new-module.ts\n" });
+    expect(await runSelfUpdate(w.deps)).toEqual({ result: "local_source_edits", code: 0 });
+    expect(gitSubs(w).find((x) => x.startsWith("status"))).toContain("--untracked-files=all");
+    expect(w.fetchUrls).toEqual([]);
+  });
+  it("finish never throws: a clock that throws or a cache dir that cannot be written leaves the outcome", async () => {
+    const w = world({ inside: "false" });
+    const boom = {
+      nowMs: (): number => {
+        throw new Error("clock");
+      },
+      nowIso: (): string => {
+        throw new Error("clock");
+      },
+    };
+    expect(await runSelfUpdate({ ...w.deps, clock: boom })).toEqual({ result: "not_git", code: 0 });
+    const throwingLog = {
+      info: (): void => {
+        throw new Error("log");
+      },
+      warn: (): void => undefined,
+      error: (): void => {
+        throw new Error("log");
+      },
+    };
+    expect(await runSelfUpdate({ ...w.deps, log: throwingLog })).toEqual({
+      result: "not_git",
+      code: 0,
+    });
+    const failingOut = (): Promise<void> => Promise.reject(new Error("EPIPE"));
+    expect((await runSelfUpdate({ ...w.deps, out: failingOut })).result).toBe("not_git");
   });
 });
