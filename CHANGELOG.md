@@ -995,6 +995,11 @@ on both models: B11 Lane 2 and B15 pass (`docs/evals/stage-c-plugin-eval.md`; `d
   11.0.10. fast-check 4.11 widens `installGlobalPlugin`'s parameter, so the test setup's
   `onAllRunsComplete` annotates its parameter type. `hyparquet` 1.33.2 is declined: 1.31.5 stays
   (`docs/plan/changelog.md` "Reviews").
+- **Dependencies, reviewed under plan 04 §2 (Dependabot PR 12, 2026-12-09).** prettier 3.10.1 →
+  3.10.2 (no file reformatted). `eslint-plugin-import-x` 4.19.0 is declined: it requires
+  `unrs-resolver` 1.13.0, whose loader downloads a missing native binding at lint time
+  (`napi-postinstall`'s fallback, no longer WebContainer-only); 4.18.1 stays. `hyparquet` 1.34.1 is
+  declined: 1.31.5 stays (`docs/plan/changelog.md` "Reviews").
 - **Skills on a public league with no stored session (rulings R9-1, R9-2; `docs/plan/changelog.md`
   §R9).** They say so in one Session line and answer keylessly instead of stopping at setup; a
   private or unknown league still hands over to `session-check`. "My RB1", "my WR2" and "my TE" name
