@@ -7,7 +7,7 @@
   "season": 2026,
   "clock": "2026-10-13T03:00:00.000Z",
   "root": "../..",
-  "engine": { "package_version": "0.0.0", "settings_hash": "870f98236fce87336a26c35cc07fc0d97d66b79705a34af84c36568c61c02f5e", "rounding": "exact" },
+  "engine": { "package_version": "0.1.0", "settings_hash": "870f98236fce87336a26c35cc07fc0d97d66b79705a34af84c36568c61c02f5e", "rounding": "exact" },
   "current_week": 5,
   "final_weeks": [1, 2, 3, 4],
   "my_team_id": 2,

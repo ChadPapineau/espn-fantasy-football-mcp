@@ -8,11 +8,22 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
 
 ## [Unreleased]
 
-From 2026-12-01 `main` carries this section as it stands here: round 10's build (`dee2383`) for the server
-and the Skills, unchanged, and the chat plugin's build (`ef18c04`, `458bffd`, `a335403` and the checks' corrections after `3086e1f`). The plugin
-eval's round 10 ran on the Skills, cases and server as `dee2383` builds them and met plan 09 §5.2's bar
-on both models: B11 Lane 2 and B15 pass (`docs/evals/stage-c-plugin-eval.md`; `docs/plan/changelog.md`
-§R19, R19-2). No version is tagged; a tag is the owner's choice.
+## [0.1.0] - 2026-12-09
+
+The first tagged release (ruling R21-2, `docs/plan/changelog.md` §R21). It is the whole read-only
+product as built from 2026-10-05: the local stdio MCP server with 34 read-only tools (18 under the
+default `EFF_TOOLSET=core`), 13 prompts and 10 resources, the `eff` CLI, the settings-driven scoring
+engine, the decision engines and the 13 Skills, shipped as a Claude Code plugin, plus the Skills for
+the Claude Desktop chat as an uploadable plugin (`npm run build:chat-plugin`). The write module is
+not built (its seam is declared in code). The server and the Skills behave exactly as the build
+that passed the plugin eval's round 10 (`dee2383`, carried on `main` from `894f7da`): plan 09
+§5.2's bar met on Sonnet and Opus, so B11 Lane 2 and B15 pass (`docs/evals/stage-c-plugin-eval.md`;
+§R19, R19-2). No file under `src/` or `skills/` changed since `894f7da` except the version this
+release stamps (`package.json`, `src/version.ts`, the plugin manifests and each Skill's
+`metadata.version`, 0.0.0 → 0.1.0; the regenerated `fx-10h` fixture manifests record it as
+`engine.package_version`, which nothing in `src/` reads), which by R21-2 is not a behaviour change. The release's
+tarball and its `.sha256` are on the GitHub Release (README "Install from a release"). The entries
+below are every notable change of the build.
 
 ### Added
 
@@ -244,6 +255,11 @@ on both models: B11 Lane 2 and B15 pass (`docs/evals/stage-c-plugin-eval.md`; `d
 
 ### Changed
 
+- **A release whose CHANGELOG section is over GitHub's release-body limit still releases
+  (`scripts/ci/check-changelog.mjs`).** GitHub refuses a release body over 125,000 characters, and
+  this release's section (the whole build) is longer. The release notes are then the section's lead
+  and a link to the full section in `CHANGELOG.md` at the tag (also in the tarball); a lead itself
+  over the limit fails the check before `npm pack`.
 - **A missing or rejected ESPN session (rulings R10-7, R10-10, R10-11, R10-17 to R10-19, R10-23).**
   On a public league the transaction feed is read without cookies whenever no accepted session is
   at hand (nothing stored, or a session ESPN rejected), in the server and in the transactions job.

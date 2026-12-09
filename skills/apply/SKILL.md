@@ -16,7 +16,7 @@ disallowed-tools:
   - "mcp__espn-fantasy-football__espn_commit_*"
   - "mcp__plugin_espn-fantasy-football_espn-fantasy-football__espn_commit_*"
 metadata:
-  version: "0.0.0"
+  version: "0.1.0"
   tool_contract: 1
 ---
 

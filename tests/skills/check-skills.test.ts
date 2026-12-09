@@ -292,7 +292,12 @@ describe("frontmatter (plan 09 §2, §5.1 item 1)", () => {
       j.tool_contract = 5;
     });
     const e = errorsOf(t);
-    expect(e).toMatch(/metadata\.version 0\.0\.0 ≠ package\.json 9\.9\.9/);
+    const stamped = (
+      JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
+        version: string;
+      }
+    ).version;
+    expect(e).toContain(`metadata.version ${stamped} ≠ package.json 9.9.9`);
     expect(e).toMatch(/metadata\.tool_contract 1 ≠ manifest 5/);
     expect(e).toMatch(/stale generated file/);
   });

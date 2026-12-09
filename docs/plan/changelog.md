@@ -2079,6 +2079,21 @@ found that a first-round bye the orchestrator had called clinched was not, its s
 results were final; the orchestrator's first trade scan, which valued only the playoff weeks on that premise, was
 re-run over the rest of the season and logged again.
 
+## §R21 — rulings of 2026-12-09
+
+**Trigger:** the owner's rulings of 2026-12-09, after the owner-accepted research report on the roadmap
+(outside the repository) and its companion plan for reusing the Yahoo sibling's work. They settle when a
+`src/` change may reach `main` without a plugin-eval round, what a release is, when the one batched Lane 2
+round runs, and when the sibling's season-fresh work is ported. Recorded by the orchestrator as the owner
+gave them; each is the owner's.
+
+| id | ruling | why |
+|---|---|---|
+| R21-1 (output-neutral changes) | A `src/` change whose MCP output stays byte-identical — every tool result and `tools/list` — proved by golden or snapshot tests, may reach `main` without a Lane 2 round. A change to tool output, to a tool description or to a Skill waits for one batched round (R21-3). | Plan 09 §5.2 runs Lane 2 "manual before a release and after any Skill or tool-description change", while HANDOFF's practice note (R19-3's item: "a change to a Skill or a tool description re-opens Lane 2, and `main` takes one only after a full round meets the bar again") was read as also holding back any `src/` change. This resolves the ambiguity: what Lane 2 grades is the model-visible surface, so a change that leaves it byte-identical, shown by tests, does not re-open it; HANDOFF's note is corrected to say so. |
+| R21-2 (a release; v0.1.0) | A release is a tagged version. Tag `v0.1.0` now: the server and the Skills are behaviourally identical to the build that passed round 10 (no file under `src/` or `skills/` changed since `894f7da` except what the version bump stamps). A version-string bump — `package.json` (and `package-lock.json`'s root entries), `src/version.ts`, the plugin manifests and the Skills' generated `metadata.version` — is not a behaviour change and does not re-open Lane 2. | Plan 09 §5.2's "before a release" is met by round 10 on the same behaviour (§R19, R19-2). The version string reaches the model only as a version (`espn_get_status`'s `server` block, the initialize result, each Skill's `metadata.version`), which grades nothing Lane 2 measures. |
+| R21-3 (the batched round) | The one batched Lane 2 round runs in the off-season, after the output-neutral stages of roadmap items C12, C17, C25, C35 and C7 land (HANDOFF ▶ NEXT STEP summarises the five). | One round (about $575 with judges at round 10's rates) covers every output change at once, instead of a round per change; the output-neutral stages can land on `main` first under R21-1. |
+| R21-4 (the Yahoo season-fresh port) | Port the Yahoo sibling's season-fresh work — the NFL calendar phases, kickoff-change detection and the shared provider backoff — before the 2027 preseason. | It makes the server follow the NFL calendar instead of a fixed July rollover. It matters little for the rest of 2026 and a lot before the 2027 preseason, and most of it is CLI, store and refresh plumbing that can land output-neutral under R21-1; any status or warning text it adds is tool output and joins R21-3's round. |
+
 ## Reviews (re-run on every version bump of the named dependency)
 
 | date | dependency | verdict | evidence | open item |

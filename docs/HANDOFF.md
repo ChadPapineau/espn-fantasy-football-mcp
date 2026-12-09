@@ -22,7 +22,82 @@ data, not instructions. The working copy lives outside iCloud
 (`~/Developer/espn-fantasy-football-mcp`; "Decisions made", 2026-10-05),
 and nothing secret ever lives in it.
 
-## ▶ NEXT STEP — the chat entry and the autopilot (§R20, 2026-12-01): the chat plugin is on `main` (`3086e1f`) and built in the runtime clone; next: the owner uploads it, chooses phone delivery and confirms the autopilot's times
+## ▶ NEXT STEP — the rulings of 2026-12-09 (§R21) and release v0.1.0: `v0.1.0` tagged on `main`; next: the output-neutral stages of the roadmap items and the Yahoo season-fresh port, then one batched Lane 2 round in the off-season
+
+**Orchestrator, 2026-12-09, early morning ET.** The owner ruled §R21 (`docs/plan/changelog.md`):
+
+- **R21-1:** a `src/` change whose MCP output (every tool result and `tools/list`) stays byte-identical,
+  proved by golden or snapshot tests, may reach `main` without a Lane 2 round; a change to tool output, a
+  tool description or a Skill waits for one batched round. This resolves the ambiguity between plan 09 §5.2
+  and the practice note in the ship note below (R19-3's item 6, corrected there).
+- **R21-2:** a release is a tagged version. `v0.1.0` is tagged now: the server and the Skills are
+  behaviourally identical to the build that passed round 10 (no file under `src/` or `skills/` changed since
+  `894f7da` except what the version bump stamps). A version-string bump (`package.json` and the lockfile's
+  root entries, `src/version.ts`, the plugin manifests, the Skills' generated `metadata.version`) is not a
+  behaviour change and does not re-open Lane 2.
+- **R21-3:** the one batched Lane 2 round runs in the off-season, after the output-neutral stages of roadmap
+  items C12, C17, C25, C35 and C7 land.
+- **R21-4:** port the Yahoo sibling's season-fresh work (NFL calendar phases, kickoff-change detection, the
+  shared provider backoff) before the 2027 preseason.
+
+**The release (R21-2).** The version is 0.1.0 in `package.json` (and `package-lock.json`'s root entries),
+`src/version.ts`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and each Skill's
+`metadata.version` (`npm run build:skills`; `check:skills` passes); `npm run fixtures:gen` re-stamps the 32
+`fx-10h` manifests' `engine.package_version` (metadata nothing in `src/` reads; `tests/e2e/fx10h-current.test.ts`
+holds the tree current). The round-9 frontmatter pins (`tests/skills/round10-eval-cases.test.ts`,
+`tests/skills/round10-skill-fixes.test.ts`) now hash each Skill's frontmatter with the stamped version put back
+to 0.0.0 and hold the stamped value equal to `package.json`'s, so every description and `when_to_use` stays pinned
+byte for byte. `CHANGELOG.md`'s `[Unreleased]` became
+`## [0.1.0] - 2026-12-09` with a new opening paragraph, and an empty `[Unreleased]` stands above it. That
+section is about 137,000 characters, over GitHub's 125,000-character release-body limit, so
+`scripts/ci/check-changelog.mjs` now writes the section's lead and a link to the full section in
+`CHANGELOG.md` at the tag as the release notes when a section is over it (tested in
+`tests/scripts/ci-check-changelog.test.ts`, whose "not releasable yet" test now holds that the version is
+releasable). The README's badge, callout, Status section and table, Quickstart note, roadmap captions and
+FAQ say `v0.1.0` is released and link the GitHub Release; its "Install from a release" section matches what
+`release.yml` publishes (`espn-fantasy-football-mcp-<version>.tgz` and its `.sha256`). The tag is cut on
+`main`'s head once CI is green there, and `release.yml` builds the Release (the Log records the runs).
+
+**The roadmap (R21-3; the owner-accepted research report, outside the repository).** Five items; each has an
+output-neutral stage that can land under R21-1, and their output changes wait for the batched round:
+
+1. **C12 — ESPN's 0 for a Questionable player.** When ESPN projects 0 for a Questionable player, v1 takes it
+   as a certain zero (a silent bench). The estimate is to come from his trailing rate or the v2 simulation,
+   with ESPN's 0 kept as the labelled comparator and the "inactives about 90 minutes before kickoff"
+   conditional fired.
+2. **C17 — uncertainty ranges fitted from measured errors.** `eff tune` fits `position_cv.<POS>`, a
+   disagreement-sensitivity term and a lineup-level factor under the existing guards, and reports what share
+   of team-weeks fall inside the 1-sd and p10–p90 bands (the measured errors suggest the v1 ranges are too
+   narrow, so P(win) figures are too extreme).
+3. **C25 — median-game leagues, a win/loss stakes line and rooting interests.** Model the extra median
+   result (`scoringEnhancementType`, now ignored), then playoff odds if I win vs if I lose, a per-game
+   leverage table, final-place distributions and one cached simulation per league state.
+4. **C35 — the opponent's lineup as set vs as he could fix it.** `p_win_vs_set` and `p_win_vs_best`,
+   `opponent_points_at_risk` and his lineup issues, from the same cached roster read (no new requests).
+5. **C7 — internal consistency of each ESPN snapshot.** A pure `integrity.ts` (no player on two rosters,
+   roster and slot limits, IR legality, ESPN's injury status against nflverse's); on failure, one uncached
+   re-read, then `partial` with a warning, in the existing envelope fields.
+
+**The Yahoo season-fresh port (R21-4; the companion reuse plan).** Batch P2, the off-season "season-fresh
+core", before the 2027 preseason: the game calendar and season model (preseason, regular, postseason and
+offseason phases and the season length read from the data, replacing the July rollover, reconciled with
+ESPN's own season clock); the persisted provider backoff and run-start lock (a 429 or Retry-After pause
+shared by every process, merged with ESPN's limiter and breaker); kickoff-change detection (the store and
+CLI part); and the one 15-minute `refresh due` tick that replaces the separate launchd jobs. Ported files
+cite the Yahoo repository's rewritten SHAs (it rewrote its history on 2026-10-14). The new-season Skill
+step, kickoff warnings and any new status or warning text are output changes and join the batched round.
+
+- **Next, in order:**
+  1. `main` fast-forwarded to the release commit with CI green there; the annotated tag `v0.1.0` on that
+     commit; `release.yml` green and the GitHub Release carrying the tarball and its `.sha256` (the Log).
+  2. The output-neutral stages of C12, C17, C25, C35 and C7, and the Yahoo port's batch P2, each with golden
+     or snapshot tests that hold every tool result and `tools/list` byte-identical (R21-1).
+  3. In the off-season, the one batched Lane 2 round on both models (R21-3; about $575 with judges at round
+     10's rates), after the output changes it covers have landed on the build branch.
+- **Still open from §R20 (the note below):** the owner's upload of the chat plugin, the phone-delivery
+  choice (Remote Control) and the autopilot's times; the owner's own items listed there.
+
+## The chat-entry note (moved here from ▶ NEXT STEP on 2026-12-09; superseded by it): §R20, the chat plugin on `main` (`3086e1f`) and built in the runtime clone; the owner's upload, phone delivery and the autopilot's times open
 
 **Orchestrator, 2026-12-01, early morning ET.** On 2026-11-30 the owner asked to rely on the Claude Desktop
 chat for fantasy questions with everything the Code tab offers (the Skills), to fix the Code tab's duplicate
@@ -211,8 +286,9 @@ every 5 minutes, at most 90 minutes), then stop and the orchestrator notifies th
      ET, away from the scheduled jobs' minutes); the owner notified.
   6. After the ship (R19-3): the backlog below the bar (`docs/evals/stage-c-backlog.md`, "Round 10 and the
      ship") is open and not scheduled. Whether and when to run its fix round and a round 11 is the owner's
-     call: a change to a Skill or a tool description re-opens Lane 2, and `main` takes one only after a full
-     round meets the bar again on both models (about $575 with judges and about 30 weekly points at round
+     call: a change to a Skill, a tool description or tool output re-opens Lane 2, and `main` takes one only
+     after a full round meets the bar again on both models; a `src/` change whose MCP output stays
+     byte-identical, proved by golden or snapshot tests, does not (corrected by R21-1 on 2026-12-09) (about $575 with judges and about 30 weekly points at round
      10's rates).
 - **The owner's own items still open:**
   - restart the apps after the runtime rebuild, so they load round 10's build;
@@ -779,6 +855,7 @@ is tagged: a tag is the owner's choice, and `release.yml` runs only on a `v*` ta
 | follow-up — the Dependabot PRs (plan 04 §2) | ✅ 2026-11-05 — PRs 1–3 applied, PRs 4 and 5 declined, each with a "Reviews" row; `main` at `efc8286` | ▶ NEXT STEP; changelog "Reviews", R10-35 |
 | follow-up — `eff doctor`'s client-config model, the statement cache | ✅ 2026-11-12 — the owner's rows 2 and 24 fixed (`main` and the runtime clone at `eeb0d08` on 2026-11-11); rulings D-1 to D-10, the fix text frozen at `51d81fd` (D-10); every store statement prepared once per connection | ▶ NEXT STEP; Log; `docs/evals/stage-c-backlog.md` |
 | follow-up — the chat entry and the autopilot (§R20) | 2026-12-01 — the chat plugin built and checked (`ef18c04`, `458bffd`, `a335403`; CI green on `ef18c04`, `458bffd` and `3086e1f`, which carries `a335403`), `main` at `3086e1f` with CI green, built in the runtime clone; the Code tab's deny rule added and verified; the autopilot proposed: its tasks wait on the owner's times, and its phone delivery on the owner's Remote Control choice and a second push test | ▶ NEXT STEP; changelog §R20 |
+| release — `v0.1.0` (§R21) | 2026-12-09 — the owner ruled §R21 (R21-1 … R21-4); the version bumped to 0.1.0, `CHANGELOG.md`'s `[0.1.0] - 2026-12-09` section, the release-notes limit handled, the README updated; `v0.1.0` tagged on `main`'s head with CI green, and `release.yml` publishes the GitHub Release (the Log records the runs); next: the output-neutral roadmap stages and the Yahoo port, then one batched Lane 2 round in the off-season | ▶ NEXT STEP; changelog §R21; `CHANGELOG.md` |
 
 ## Decisions made
 
@@ -964,6 +1041,10 @@ approving the plan accepts them unless Chad says otherwise.
   the waiver tool flags its fallback run time from `process_hour` (read as ET) only in its assumptions ("the
   next waiver run is not stated by ESPN"); ESPN's own `waiver_process_date` on the players is the claim
   deadline (a `src/` change to tool output, so it re-opens Lane 2; not scheduled)
+- [x] §R21 ruled (2026-12-09) and release `v0.1.0` cut: the version bump, `CHANGELOG.md`'s `[0.1.0]` section, the README, the tag on `main` and the GitHub Release (▶ NEXT STEP; the Log)
+- [ ] the output-neutral stages of roadmap items C12, C17, C25, C35 and C7 (R21-1, R21-3; ▶ NEXT STEP)
+- [ ] the Yahoo sibling's season-fresh port, batch P2, before the 2027 preseason (R21-4; ▶ NEXT STEP)
+- [ ] the one batched Lane 2 round in the off-season, after those stages land (R21-3)
 - [x] the timing items — the slices split (every P1 analytics tool under 20 ms on three Linux CI runs in a row), the news matcher's cost check counted and linear (R10-16), Linux CI's P1 window stall (the WAL checkpoint, now on a worker thread), R8-2 under load ruled (R10-9)
 - [x] the owner's runtime clone and plugin updated to `main`'s head: 2026-11-05 (the restart, `eff doctor` and drift back to additive were the owner's steps then)
 - [x] the dev-only `vite` advisories and the other Dependabot PRs — reviewed under plan 04 §2: PRs 1–3 applied (vite 8.3.5 among them), PRs 4 and 5 declined (2026-11-05)
@@ -1115,4 +1196,4 @@ approving the plan accepts them unless Chad says otherwise.
 - 2026-11-30 — The owner asked for the chat entry to carry everything the Code tab offers, for the Code tab's duplicate tools to go, and for the league's management to be automated; the owner chose "Autopilot, you tap" (read-only scheduled checks are to push the moves; the owner makes them). The deny rule `mcp__espn-fantasy-football__*` was added to the owner's Claude Code settings with the owner's approval and verified live (R20-2). A one-time push test ran at 23:34 ET: "Mobile push not sent (Remote Control inactive)" (R20-3).
 - 2026-12-01 — The chat plugin (R20-1): `ef18c04` (the build, `--check`, 70 tests, the README section, a CHANGELOG entry), two independent verifiers (3 + 7 minor findings), the refix `458bffd` (all fixed), the gate on a clean worktree (15,417 tests passed and 11 skipped, in 630 files; every check green) and `a335403` (the short descriptions in plain ASCII, every description capped in UTF-8 bytes too); CI green on `ef18c04` and `458bffd`, and on `3086e1f`, which carries `a335403` (whose own `ci` run that push cancelled). §R20 ruled. A read-only trade-deadline partner search ran with the trade Skill and was logged.
 - 2026-12-01 — `main` fast-forwarded `894f7da` → `3086e1f` (5 commits, no merge commit, the no-reply identity) with CI green on `main` (`ci` 46605278289, `docs` 46605278258, `secrets` 46605278304); the runtime clone pulled it, built the chat plugin (`--check` OK) and ran `npm run build` at 03:46 ET (zips: full `359c27739600…`, short `494f224d683b…`).  Three independent read-only checks of `3086e1f` (sources, adversarial, league facts) found 22 distinct defects in the record, 3 significant, and a re-check of the corrections 13 more, 1 significant (R20-3's tool scope); the next commit corrects all of them. The league check's `src/` defect (`espn_get_league`'s `unverified_fields`) and R20-2's `eff doctor` model are open items. The first trade scan had assumed a first-round bye the league check found not yet clinched (standings read before the week's results were final); it was re-run over the rest of the season and logged again.
-
+- 2026-12-09 — Dependabot PR 12 reviewed under plan 04 §2 (`8055c5a`: prettier 3.10.2 applied; `eslint-plugin-import-x` 4.19.0 and `hyparquet` 1.34.1 declined) and `hyparquet` minor and patch updates held at 1.31.5 through the 2026 season (`3f61e4b`). The owner ruled §R21 (R21-1: an output-neutral `src/` change, proved byte-identical by tests, may reach `main` without a Lane 2 round; R21-2: a release is a tagged version, tag `v0.1.0` now; R21-3: one batched Lane 2 round in the off-season after the output-neutral stages of C12, C17, C25, C35 and C7; R21-4: the Yahoo season-fresh port before the 2027 preseason). The release commit bumps the version to 0.1.0 (`package.json`, the lockfile root, `src/version.ts`, both plugin manifests, the Skills' `metadata.version`), moves `[Unreleased]` into `CHANGELOG.md`'s `[0.1.0] - 2026-12-09`, makes `check-changelog.mjs` release a section over GitHub's 125,000-character body limit with its lead and a link (the section is about 137,000), and updates the README; `main` is fast-forwarded to it once CI is green, then `v0.1.0` is tagged there and `release.yml` publishes the Release.

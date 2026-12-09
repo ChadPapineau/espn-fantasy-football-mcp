@@ -12,7 +12,7 @@
       "name": "espn-fantasy-football",
       "source": "./",
       "description": "Format-aware fantasy-football analysis of your own ESPN league: a local, read-only MCP server plus decision Skills.",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "license": "MIT"
     }
   ]

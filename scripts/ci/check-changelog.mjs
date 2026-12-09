@@ -2,7 +2,9 @@
 // check-changelog.mjs — a release tag's gate before `npm pack` (plan 04 §4.4, R8; Stage C finding
 // ci-release-workflow-missing): the tag is `vX.Y.Z` (semver, an optional pre-release), package.json's
 // `version` is that X.Y.Z, and CHANGELOG.md (Keep a Changelog) has a `## [X.Y.Z] - YYYY-MM-DD`
-// section with content — which becomes the GitHub Release's body (`--notes <file>`). The
+// section with content — which becomes the GitHub Release's body (`--notes <file>`). A section
+// over GitHub's 125,000-character release-body limit is released with its lead and a pointer to the full
+// section in CHANGELOG.md instead (v0.1.0's section, the whole build's history, is over it). The
 // `[Unreleased]` section is never a release. Plan 04 names `scripts/check-changelog.ts`; the CI
 // checks live in scripts/ci/ as dependency-free .mjs (the job runs before any tsx is needed).
 // Node built-ins only.
@@ -42,12 +44,34 @@ export function changelogSection(text, version) {
   return null;
 }
 
+/** GitHub refuses a release body over 125,000 characters (`gh release create`: "body is too long"). */
+export const RELEASE_BODY_MAX = 125_000;
+
+/**
+ * The release notes for a section body: the body itself when it fits GitHub's limit; otherwise its
+ * lead (the text before its first `### ` heading; the whole body when it has none) and a pointer to the full section in CHANGELOG.md
+ * (a link when `changelogUrl` is given), or null when even that does not fit.
+ * @param {string} body
+ * @param {string} version
+ * @param {string | null} [changelogUrl]
+ * @returns {string | null}
+ */
+export function releaseNotes(body, version, changelogUrl = null) {
+  if (body.length <= RELEASE_BODY_MAX) return body;
+  const cut = body.search(/^### /m);
+  const lead = (cut === -1 ? body : body.slice(0, cut)).trim();
+  const where = changelogUrl === null ? "`CHANGELOG.md`" : `[\`CHANGELOG.md\`](${changelogUrl})`;
+  const pointer = `The full list of changes, too long for a release body, is the [${version}] section of ${where} (also in the tarball).`;
+  const notes = lead.length === 0 ? pointer : `${lead}\n\n${pointer}`;
+  return notes.length <= RELEASE_BODY_MAX ? notes : null;
+}
+
 /**
  * Every problem with releasing `tag` (empty = releasable) and the notes.
- * @param {{ tag: string, pkgVersion: unknown, changelog: string }} input
+ * @param {{ tag: string, pkgVersion: unknown, changelog: string, changelogUrl?: string | null }} input
  * @returns {{ problems: string[], version: string | null, notes: string | null }}
  */
-export function checkRelease({ tag, pkgVersion, changelog }) {
+export function checkRelease({ tag, pkgVersion, changelog, changelogUrl = null }) {
   /** @type {string[]} */
   const problems = [];
   const m = TAG_RE.exec(tag);
@@ -69,8 +93,34 @@ export function checkRelease({ tag, pkgVersion, changelog }) {
     problems.push(`CHANGELOG.md's [${version}] heading has no release date (" - YYYY-MM-DD")`);
   else if (!Number.isFinite(Date.parse(`${section.date}T00:00:00Z`)))
     problems.push(`CHANGELOG.md's [${version}] date ${section.date} is not a calendar date`);
-  if (section.body.length === 0) problems.push(`CHANGELOG.md's [${version}] section is empty`);
-  return { problems, version, notes: section.body.length === 0 ? null : section.body };
+  if (section.body.length === 0) {
+    problems.push(`CHANGELOG.md's [${version}] section is empty`);
+    return { problems, version, notes: null };
+  }
+  const notes = releaseNotes(section.body, version, changelogUrl);
+  if (notes === null)
+    problems.push(
+      `CHANGELOG.md's [${version}] section is over ${RELEASE_BODY_MAX} characters and its lead (before the first "### ") is too`,
+    );
+  return { problems, version, notes };
+}
+
+/**
+ * CHANGELOG.md at the tag on GitHub, from the Actions run's environment (null outside a run).
+ * @param {string} tag
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {string | null}
+ */
+export function changelogUrlFromEnv(tag, env = process.env) {
+  const server = env.GITHUB_SERVER_URL;
+  const repo = env.GITHUB_REPOSITORY;
+  if (typeof server !== "string" || typeof repo !== "string") return null;
+  if (
+    !/^https:\/\/[A-Za-z0-9.-]+$/.test(server) ||
+    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)
+  )
+    return null;
+  return `${server}/${repo}/blob/${encodeURIComponent(tag)}/CHANGELOG.md`;
 }
 
 /**
@@ -87,6 +137,7 @@ export function main(root, tag, notesFile) {
     tag,
     pkgVersion: isRecord(manifest) ? manifest.version : undefined,
     changelog,
+    changelogUrl: changelogUrlFromEnv(tag),
   });
   for (const p of out.problems) r.error(p);
   if (out.problems.length === 0 && notesFile !== null && out.notes !== null)
