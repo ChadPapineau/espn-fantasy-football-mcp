@@ -431,6 +431,52 @@ export interface MatchupWinData extends AnalyticsResult {
     readonly lock_at: IsoInstant | null;
   }[];
   readonly rec: Rec;
+  /**
+   * The opponent's lineup as set against his best lineup (roadmap C35; src/domain/analytics/
+   * opponent-lineup.ts). Present only when the request asks for it (`opponent_lineup: true`, default
+   * off — no tool asks yet); absent, every other field is byte-identical to a call without it.
+   */
+  readonly opponent_lineup?: OpponentLineupReading;
+}
+
+/** Why one of the opponent's starting seats scores less than it could (roadmap C35; ids and enums only). */
+export type OpponentSeatIssueKind =
+  | "empty_seat"
+  | "no_game"
+  | "ruled_out"
+  | "doubtful"
+  | "zero_projection"
+  | "seat_overfilled"
+  | "ineligible_seat";
+
+/** One seat issue of the opponent's set lineup. */
+export interface OpponentSeatIssue {
+  /** The starting slot's name (QB, RB, FLEX …); null never arises today (every issue has a seat). */
+  readonly slot: string | null;
+  /** The seat's occupant, or null for an empty or overfilled seat. */
+  readonly player_id: number | null;
+  readonly kind: OpponentSeatIssueKind;
+  /** The seat can still change: its occupant can move (or it is empty) and a movable eligible reserve projected above 0 exists. */
+  readonly fixable: boolean;
+}
+
+/**
+ * The opponent's lineup as set against his best lineup (roadmap C35): both P(win) numbers from the
+ * same paths as `p_win` (pre: `p_win_vs_best` is `p_win`; live: `p_win_vs_set` is), both sides'
+ * means from the live contributions (banked points excluded, as `mu_o`), and the signed points his
+ * set lineup leaves on the table.
+ */
+export interface OpponentLineupReading {
+  readonly p_win_vs_set: number;
+  readonly p_win_vs_best: number;
+  readonly mu_set: number;
+  readonly mu_best: number;
+  /** mu_best − mu_set over the players the two lineups do not share, with its p10–p90; signed. */
+  readonly points_at_risk: { readonly mean: number; readonly p10: number; readonly p90: number };
+  /** The two lineups start the same players. */
+  readonly set_is_best: boolean;
+  /** At most 30, in ESPN's slot display order. */
+  readonly issues: readonly OpponentSeatIssue[];
 }
 
 /** Marginal values of the seeding simulator (plan 07 E3 `marginal_values`). */

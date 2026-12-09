@@ -8,6 +8,21 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
 
 ## [Unreleased]
 
+### Added
+
+- **Roadmap C35 Stage 1 and 1b: the opponent's lineup as set against his best (domain only, not
+  served).** `src/domain/analytics/opponent-lineup.ts` reads the opponent's set and best lineups and
+  up to 30 seat issues (ids and enums only). E3's request takes a new option, `opponent_lineup`
+  (default off, and no tool passes it yet), that adds `p_win_vs_set`, `p_win_vs_best`, `mu_set`,
+  `mu_best`, a signed `points_at_risk` and `set_is_best`, computed on the same Monte Carlo paths as
+  `p_win`. `fixtures/golden/output-neutral.json` holds `tools/list`, the prompts and resources
+  lists, every resource's contents and the `espn_analyze_matchup` results byte-identical to the
+  committed state (ruling R21-1). With the option on, every existing field is unchanged too when the
+  same Monte Carlo paths complete; under a real CPU-deadline cut the extra draws can leave fewer paths
+  done, which Stage 2 must budget for. `scripts/research/opponent-lineup-rate.ts` measures offline,
+  from the committed held-out seasons, how often a manager plays his best lineup: 46.7% of 304
+  team-weeks. Stage 2, which serves the field, waits for the batched Lane 2 round (R21-3).
+
 ## [0.1.0] - 2026-12-09
 
 The first tagged release (ruling R21-2, `docs/plan/changelog.md` §R21). It is the whole read-only

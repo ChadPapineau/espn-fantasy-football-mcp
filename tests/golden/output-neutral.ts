@@ -1,0 +1,406 @@
+// output-neutral.ts — the served surface an output-neutral `src/` change must leave byte-identical
+// (changelog §R21, R21-1: every tool result and `tools/list` — names, descriptions, input and output
+// schemas — proved by golden tests). Builds four snapshots, each a map of name → sha256 of the exact
+// bytes: `tools/list` per tool under `core` and `full`; the prompts, resources and resource-template
+// lists and every listed resource's contents under both toolsets; `espn_analyze_matchup` whole
+// results through the fixture server (every content block, `structuredContent` and `isError`; the
+// clock-derived stamps `as_of` / `fetched_at` and the random `request_id` masked, nothing else); and
+// E3 `pre` / `live` outcomes (src/domain/analytics/matchup.ts) over synthetic
+// rosters that reach every branch (Monte Carlo, normal, a decided game, a deadline cut, live
+// conditioning, carried points, an unread box score). `tests/golden/freeze-output-neutral.ts` writes
+// fixtures/golden/output-neutral.json from the committed code; `output-neutral.test.ts` compares.
+// Placeholders only: fixture league id 0, synthetic player ids. New here (roadmap C35 Stage 1).
+import { createHash } from "node:crypto";
+import path from "node:path";
+import {
+  analyzeMatchupWin,
+  type MatchupPlayer,
+  type MatchupWinOutcome,
+  type MatchupWinRequest,
+} from "../../src/domain/analytics/matchup.js";
+import type { LineupPlayer } from "../../src/domain/analytics/lineup.js";
+import { seededRng, toIso } from "../../src/domain/clock.js";
+import type { BareText, GameState } from "../../src/domain/league/types.js";
+import { derivedLeagueClock } from "../../src/providers/espn/fixture-league.js";
+import {
+  clockAndRng,
+  dist,
+  ELIGIBLE,
+  instantPacer,
+  referenceSlots,
+  steppingPacer,
+} from "../domain/analytics/helpers.js";
+import { ESPN_FIXTURES, ROOT, T0, connect, makeWorld } from "../mcp/helpers/world.js";
+
+/** The committed golden file. */
+export const OUTPUT_NEUTRAL_PATH = path.join(ROOT, "fixtures", "golden", "output-neutral.json");
+
+/** The golden's shape: one sha256 per served item. */
+export interface OutputNeutralGolden {
+  readonly $comment: string;
+  readonly tools_list: {
+    readonly core: Record<string, string>;
+    readonly full: Record<string, string>;
+  };
+  readonly server_lists: {
+    readonly core: Record<string, string>;
+    readonly full: Record<string, string>;
+  };
+  readonly matchup_calls: Record<string, string>;
+  readonly matchup_domain: Record<string, string>;
+}
+
+export const sha256 = (s: string): string => createHash("sha256").update(s, "utf8").digest("hex");
+
+/**
+ * The keys whose values depend on the wall clock or a random id — masked before hashing
+ * (`last_success_at`: a source's load time in espn-ff://status and its freshness resource).
+ */
+const VOLATILE = new Set(["as_of", "fetched_at", "request_id", "last_success_at"]);
+
+/** A served value with the volatile values masked, every other byte as served (key order kept). */
+export function maskVolatileValue(value: unknown): unknown {
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (v !== null && typeof v === "object")
+      return Object.fromEntries(
+        Object.entries(v).map(([k, x]) => [
+          k,
+          (VOLATILE.has(k) && typeof x === "string") ||
+          // the running Node version (espn-ff://status `server.node`): the runtime, not the code
+          (k === "node" && x === process.versions.node)
+            ? "<masked>"
+            : walk(x),
+        ]),
+      );
+    return v;
+  };
+  return walk(value);
+}
+
+/** A served JSON text with the volatile values masked, every other byte as served. */
+export function maskVolatile(text: string): string {
+  return JSON.stringify(maskVolatileValue(JSON.parse(text)));
+}
+
+/**
+ * The prompts, resources and resource-template lists, and each listed resource's contents, under one
+ * toolset (sha256 of the exact served objects; a resource body's text is hashed as served).
+ */
+async function serverLists(toolset: "core" | "full"): Promise<Record<string, string>> {
+  const world = await makeWorld({ env: { EFF_TOOLSET: toolset } });
+  const c = await connect(world, { options: { toolset } });
+  try {
+    const resources = (await c.client.listResources()).resources;
+    const out: Record<string, string> = {
+      "prompts/list": sha256(JSON.stringify((await c.client.listPrompts()).prompts)),
+      "resources/list": sha256(JSON.stringify(resources)),
+      "resources/templates/list": sha256(
+        JSON.stringify((await c.client.listResourceTemplates()).resourceTemplates),
+      ),
+    };
+    for (const r of resources)
+      out[`resources/read ${r.uri}`] = sha256(
+        JSON.stringify(
+          (await c.client.readResource({ uri: r.uri })).contents.map((b) =>
+            "text" in b && typeof b.text === "string" && b.mimeType === "application/json"
+              ? { ...b, text: maskVolatile(b.text) }
+              : b,
+          ),
+        ),
+      );
+    return out;
+  } finally {
+    await c.close();
+    world.cleanup();
+  }
+}
+
+/** `tools/list` per tool (the exact served object, serialised) under one toolset. */
+async function toolsList(toolset: "core" | "full"): Promise<Record<string, string>> {
+  const world = await makeWorld({ env: { EFF_TOOLSET: toolset } });
+  const c = await connect(world, { options: { toolset } });
+  try {
+    const out: Record<string, string> = {};
+    for (const t of (await c.client.listTools()).tools) out[t.name] = sha256(JSON.stringify(t));
+    return out;
+  } finally {
+    await c.close();
+    world.cleanup();
+  }
+}
+
+/** The fixture calls of `espn_analyze_matchup` the golden holds (league, team, clock, arguments). */
+export const MATCHUP_CALLS: readonly {
+  readonly name: string;
+  readonly fixtureDir: string | null;
+  readonly teamId: number;
+  readonly args: Record<string, unknown>;
+}[] = [
+  { name: "league-a pre w4 mc", fixtureDir: null, teamId: 1, args: { week: 4, seed: 3 } },
+  {
+    name: "league-a pre w4 normal",
+    fixtureDir: null,
+    teamId: 1,
+    args: { week: 4, method: "normal" },
+  },
+  {
+    name: "league-a live w3 mc",
+    fixtureDir: null,
+    teamId: 1,
+    args: { week: 3, mode: "live", seed: 3 },
+  },
+  {
+    name: "fx-10h pre w5 mc",
+    fixtureDir: path.join(ESPN_FIXTURES, "fx-10h"),
+    teamId: 2,
+    args: { mode: "pre", n_sims: 2000, seed: 1 },
+  },
+];
+
+/**
+ * Each MATCHUP_CALLS whole result (every content block with each JSON text masked, the masked
+ * `structuredContent`, `isError`), serialised, by name.
+ */
+export async function matchupCallTexts(): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const m of MATCHUP_CALLS) {
+    const at =
+      m.fixtureDir === null ? T0 : toIso(derivedLeagueClock(m.fixtureDir) ?? Date.parse(T0));
+    const world = await makeWorld({
+      env: {
+        EFF_TOOLSET: "full",
+        ...(m.fixtureDir === null ? {} : { EFF_FIXTURE_DIR: m.fixtureDir }),
+      },
+      teamId: m.teamId,
+      clock: at,
+    });
+    const c = await connect(world, { options: { toolset: "full" } });
+    try {
+      const r = await c.client.callTool(
+        { name: "espn_analyze_matchup", arguments: m.args },
+        { timeout: 300_000 },
+      );
+      const res = r as {
+        content: { type: string; text?: string }[];
+        structuredContent?: unknown;
+        isError?: boolean;
+      };
+      if (res.content.length === 0) throw new Error(`${m.name}: no content`);
+      out[m.name] = JSON.stringify({
+        content: res.content.map((b) =>
+          b.type === "text" && typeof b.text === "string"
+            ? { ...b, text: maskVolatile(b.text) }
+            : b,
+        ),
+        structuredContent:
+          res.structuredContent === undefined ? null : maskVolatileValue(res.structuredContent),
+        isError: res.isError ?? false,
+      });
+    } finally {
+      await c.close();
+      world.cleanup();
+    }
+  }
+  return out;
+}
+
+// --- E3 domain scenarios -----------------------------------------------------------------------------
+
+/** The scenarios' clock (a Sunday of the fixture season, 18:05 UTC). */
+export const SCENARIO_NOW = "2026-10-11T18:05:00.000Z";
+const NOW_MS = Date.parse(SCENARIO_NOW);
+
+/** A synthetic lineup player (ids only; the name is a placeholder). */
+export function gp(
+  id: number,
+  pos: string,
+  mean: number,
+  slot: number,
+  over: Partial<LineupPlayer> = {},
+): LineupPlayer {
+  return {
+    player_id: id,
+    gsis_id: null,
+    name: `P${String(id)}` as BareText,
+    position: pos,
+    eligible_slot_ids: ELIGIBLE[pos] ?? [],
+    injury_status: null,
+    pro_team_id: (id % 32) + 1,
+    slot_id: slot,
+    locked: false,
+    lock_at: null,
+    points: dist(mean, 0.45),
+    p_active: 1,
+    espn_projection: mean,
+    percent_started: null,
+    role_games: 4,
+    ...over,
+  };
+}
+
+export const gmp = (
+  p: LineupPlayer,
+  game_state: GameState = "pre",
+  points_so_far: number | null = null,
+  kickoff_ms: number | null = null,
+): MatchupPlayer => ({ player: p, game_state, points_so_far, kickoff_ms });
+
+/** A full reference roster (QB, 2 RB, 2 WR, TE, FLEX, D/ST, K) plus two bench players. */
+export function fullRoster(base: number, scale = 1): LineupPlayer[] {
+  return [
+    gp(base + 1, "QB", 20 * scale, 0),
+    gp(base + 2, "RB", 14 * scale, 2),
+    gp(base + 3, "RB", 12 * scale, 2),
+    gp(base + 4, "WR", 13 * scale, 4),
+    gp(base + 5, "WR", 11 * scale, 4),
+    gp(base + 6, "TE", 9 * scale, 6),
+    gp(base + 7, "WR", 10 * scale, 23),
+    gp(base + 8, "D/ST", 7 * scale, 16),
+    gp(base + 9, "K", 8 * scale, 17),
+    gp(base + 10, "RB", 9 * scale, 20),
+    gp(base + 11, "WR", 6 * scale, 20),
+  ];
+}
+
+/**
+ * An opponent whose set lineup is not his best: a 3-point WR in FLEX while a 15-point RB sits, an OUT
+ * TE at 0 started over a bench TE, an empty K seat with a K on the bench.
+ */
+export function weakOpponent(base: number): LineupPlayer[] {
+  return [
+    gp(base + 1, "QB", 19, 0),
+    gp(base + 2, "RB", 13, 2),
+    gp(base + 3, "RB", 11, 2),
+    gp(base + 4, "WR", 12, 4),
+    gp(base + 5, "WR", 10, 4),
+    gp(base + 6, "TE", 0, 6, {
+      injury_status: "OUT",
+      p_active: 0,
+      points: { mean: 0, p10: 0, p25: 0, p50: 0, p75: 0, p90: 0, p_zero: 1, basis: "position_cv" },
+    }),
+    gp(base + 7, "WR", 3, 23),
+    gp(base + 8, "D/ST", 7, 16),
+    gp(base + 9, "K", 8, 20),
+    gp(base + 10, "RB", 15, 20),
+    gp(base + 11, "TE", 7, 20),
+  ];
+}
+
+/** A pre-built E3 request (deterministic: fixed clock, seeded rng, instant pacer). */
+export function scenarioRequest(over: Partial<MatchupWinRequest> = {}): MatchupWinRequest {
+  const { clock } = clockAndRng(SCENARIO_NOW);
+  return {
+    mode: "pre",
+    roster: referenceSlots(),
+    me: fullRoster(100).map((p) => gmp(p)),
+    opponent: weakOpponent(200).map((p) => gmp(p)),
+    method: "mc",
+    n_sims: 2000,
+    clock,
+    rng: seededRng(3),
+    pacer: instantPacer,
+    deadline_ms: null,
+    ...over,
+  };
+}
+
+/** A live Sunday: my players final / in progress / pending; his likewise, with a pending bench RB. */
+function liveSunday(): Pick<MatchupWinRequest, "me" | "opponent"> {
+  const k1 = NOW_MS - 65 * 60 * 1000;
+  const k2 = NOW_MS + 3 * 60 * 60 * 1000;
+  const states: readonly (readonly [GameState, number | null, number | null])[] = [
+    ["final", 22.4, null],
+    ["in", 6.1, k1],
+    ["in", 3.0, k1],
+    ["pre", null, k2],
+    ["final", 8.8, null],
+    ["pre", null, k2],
+    ["in", 2.2, null],
+    ["pre", null, k2],
+    ["final", 0, null],
+    ["pre", null, k2],
+    ["final", 11.0, null],
+  ];
+  const me = fullRoster(100).map((p, i) => {
+    const [g, s, k] = states[i] ?? ["pre", null, null];
+    return gmp({ ...p, locked: g !== "pre" }, g, s, k);
+  });
+  const opponent = weakOpponent(200).map((p, i) => {
+    const [g, s, k] = states[(i + 3) % states.length] ?? ["pre", null, null];
+    return gmp({ ...p, locked: g !== "pre" }, g, s, k);
+  });
+  return { me, opponent };
+}
+
+/** The E3 scenarios the golden holds, by name. */
+export function matchupScenarios(): Record<string, () => MatchupWinRequest> {
+  const decided = (base: number): LineupPlayer[] =>
+    fullRoster(base).map((p) => ({
+      ...p,
+      points: {
+        ...p.points,
+        p10: p.points.mean,
+        p25: p.points.mean,
+        p50: p.points.mean,
+        p75: p.points.mean,
+        p90: p.points.mean,
+        p_zero: 0,
+      },
+    }));
+  return {
+    "pre mc": () => scenarioRequest(),
+    "pre normal": () => scenarioRequest({ method: "normal" }),
+    "pre mc locked starter": () =>
+      scenarioRequest({
+        opponent: weakOpponent(200).map((p) =>
+          gmp(p.player_id === 207 ? { ...p, locked: true } : p),
+        ),
+      }),
+    "pre mc decided": () =>
+      scenarioRequest({
+        me: decided(100).map((p) => gmp(p)),
+        opponent: decided(200).map((p) => gmp(p)),
+      }),
+    "pre mc deadline": () =>
+      scenarioRequest({ n_sims: 20_000, pacer: steppingPacer(40), deadline_ms: 1000 }),
+    "pre mc banked": () => scenarioRequest({ banked: { me: 101.5, opponent: 88.25 } }),
+    "live mc": () => scenarioRequest({ mode: "live", ...liveSunday() }),
+    "live normal": () => scenarioRequest({ mode: "live", method: "normal", ...liveSunday() }),
+    "live mc banked": () =>
+      scenarioRequest({ mode: "live", banked: { me: 64, opponent: 70.5 }, ...liveSunday() }),
+    "live mc unread": () =>
+      scenarioRequest({
+        mode: "live",
+        live_unread: ["the box score's points so far"],
+        ...liveSunday(),
+      }),
+  };
+}
+
+/** Each scenario's outcome, serialised. */
+export async function matchupDomainTexts(
+  extra: Partial<MatchupWinRequest> = {},
+): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const [name, build] of Object.entries(matchupScenarios())) {
+    const o: MatchupWinOutcome = await analyzeMatchupWin({ ...build(), ...extra });
+    out[name] = JSON.stringify(o);
+  }
+  return out;
+}
+
+const hashAll = (m: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(m).map(([k, v]) => [k, sha256(v)]));
+
+/** The whole golden, computed from the code as it stands. */
+export async function buildOutputNeutral(): Promise<OutputNeutralGolden> {
+  return {
+    $comment:
+      "Changelog §R21, R21-1: sha256 of the served bytes an output-neutral src/ change must keep — tools/list per tool (core, full), the prompts, resources and resource-template lists and every listed resource's contents (core, full), espn_analyze_matchup whole fixture results (every content block, structuredContent and isError; as_of, fetched_at and request_id masked) and E3 pre/live domain outcomes. Written by tests/golden/freeze-output-neutral.ts from the committed code; compared by tests/golden/output-neutral.test.ts. Re-freeze only with a change that is meant to alter the served output (it re-opens Lane 2).",
+    tools_list: { core: await toolsList("core"), full: await toolsList("full") },
+    server_lists: { core: await serverLists("core"), full: await serverLists("full") },
+    matchup_calls: hashAll(await matchupCallTexts()),
+    matchup_domain: hashAll(await matchupDomainTexts()),
+  };
+}

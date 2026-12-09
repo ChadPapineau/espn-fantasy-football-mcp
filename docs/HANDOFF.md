@@ -84,6 +84,14 @@ output-neutral stage that can land under R21-1, and their output changes wait fo
    roster and slot limits, IR legality, ESPN's injury status against nflverse's); on failure, one uncached
    re-read, then `partial` with a warning, in the existing envelope fields.
 
+- 2026-12-09: C35 Stage 1 (the domain module and the default-off `opponent_lineup` option on E3, no tool
+  passes it) and Stage 1b (`scripts/research/opponent-lineup-rate.ts`, offline) landed on
+  `build/roadmap-neutral`; `tests/golden/output-neutral.test.ts` holds `tools/list` and the matchup results
+  byte-identical. Stage 2 (serving the field) waits for the batched round. Before it serves the field,
+  Stage 2 must give the other lineup's draws their own CPU budget: with the option on, a real-clock
+  deadline cut can complete fewer paths than with it off. With the live facts unread, only ESPN's lock
+  and a passed lock time hold a player in the best-lineup solve (an unread game state is not trusted).
+
 **The Yahoo season-fresh port (R21-4; the companion reuse plan).** Batch P2, the off-season "season-fresh
 core", before the 2027 preseason: the game calendar and season model (preseason, regular, postseason and
 offseason phases and the season length read from the data, replacing the July rollover, reconciled with
