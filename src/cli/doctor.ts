@@ -2264,6 +2264,10 @@ export async function checkLaunchd(
         ? "waiverNextExecutionDate was not ahead even on a fresh read: `snapshot pool` uses waiverProcessHour read as ET for now (unverified — ADV OBJ-16)"
         : "waiverNextExecutionDate is absent: `snapshot pool` uses waiverProcessHour read as ET (unverified — ADV OBJ-16)",
     );
+  else if (basis === "last_execution_time")
+    details.push(
+      "waiverNextExecutionDate is not ahead: `snapshot pool` uses the last run's time of day on the next process day (inferred)",
+    );
   else if (basis === "status" && stateToken(state, "pool.anchor_et") === "disagrees")
     details.push(
       "waiverNextExecutionDate disagrees with waiverProcessHour read as ET: `snapshot pool` follows waiverNextExecutionDate (the process hour's zone is unverified — ADV OBJ-16)",

@@ -36,7 +36,16 @@
 // Pure. New here (the sibling's E5 was FAAB / K-DEF only).
 import type { Clock } from "../clock.js";
 import { auditIr, type RosterSeat } from "../league/roster.js";
-import { nextWaiverRun, waiverOrderRuleOf } from "../league/rules.js";
+import { nextWaiverRun, waiverOrderRuleOf, type NextWaiverRun } from "../league/rules.js";
+
+/** How each inferred basis of the next run reads in an assumption. */
+const NEXT_RUN_BASIS_TEXT: Readonly<Record<NextWaiverRun["basis"], string>> = {
+  status: "stated",
+  player_waiver_date: "from the waiver date the players on waivers carry",
+  last_execution_time: "from the time of day of the last run, on the next process day",
+  process_days_et: "from the process days and hour read as ET — unverified, once 8 hours late",
+  unknown: "unknown",
+};
 import { kickoffMsOf, opponentOf, teamGame } from "../league/schedule.js";
 import type {
   BareText,
@@ -570,11 +579,14 @@ export async function analyzeWaivers(req: WaiverRequest): Promise<WaiverEngineOu
           nowMs - last <= POST_RUN_WINDOW_MS
         ? "post_run"
         : "pre_run";
-  const next = nextWaiverRun(waiver, nowMs);
+  const poolDatesMs = req.candidates
+    .filter((c) => c.status === "WAIVERS" && c.waiver_process_date !== null)
+    .map((c) => Date.parse(c.waiver_process_date ?? ""));
+  const next = nextWaiverRun(waiver, nowMs, { pool_dates_ms: poolDatesMs });
   if (next.basis !== "status")
     assumptions.push(
       A(
-        "the next waiver run is not stated by ESPN: it is read from the process days (ET) or unknown",
+        `the next waiver run is not stated by ESPN: it is inferred (${NEXT_RUN_BASIS_TEXT[next.basis]})`,
         "status.waiverNextExecutionDate is present",
       ),
     );
@@ -1537,6 +1549,7 @@ export async function analyzeWaivers(req: WaiverRequest): Promise<WaiverEngineOu
       mode_used: modeUsed,
       phase,
       next_run_at: next.at,
+      next_run_basis: next.basis,
       last_run_at: waiver.last_execution,
       k: req.k,
       W: round(wEff, 3),

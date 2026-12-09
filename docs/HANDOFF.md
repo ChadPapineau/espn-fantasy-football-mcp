@@ -22,6 +22,21 @@ data, not instructions. The working copy lives outside iCloud
 (`~/Developer/espn-fantasy-football-mcp`; "Decisions made", 2026-10-05),
 and nothing secret ever lives in it.
 
+## Waiver next-run inference fix (§R22 candidate), 2026-12-09
+
+The server told the owner waivers clear at 16:00Z (`process_hour` 11 read as ET); they cleared at ~08:00Z
+(≈3 AM ET; per-player `waiver_process_date` 08:00Z, `last_execution` 08:23:56Z the day before). ESPN did not
+state the next run, so `nextWaiverRun` (`src/domain/league/rules.ts`) fell to the ET read of `process_hour`,
+which is the weakest source. Now, best first: `status.waiverNextExecutionDate` (stated) → earliest future
+`waiverProcessDate` of the players on waivers (`player_waiver_date`) → the ET hour of `last_execution` on the
+next process day (`last_execution_time`, last run ≤ 14 days old) → `process_hour` as ET (`process_days_et`,
+last resort) → unknown. `espn_analyze_waivers` data gains `next_run_basis` (anything but `status` is inferred;
+the assumption names the basis); `eff doctor` #11 says when the cadence is used. `process_hour`'s zone is
+still unknown (11 ran at 08:00Z). Tests: `tests/domain/league/rules.test.ts` ("the 2026-12-09 miss"). This
+changes tool output (a new field), so per R21-1 it waits for the batched Lane 2 round; `ROOM_FLOOR` in
+`tests/mcp/waivers-budget-room.test.ts` went 468 → 440 for the field. Skills still say "after `next_run_at`":
+the Lane 2 round should add "if `next_run_basis` is not `status`, say the time is a guess".
+
 ## ▶ NEXT STEP — the rulings of 2026-12-09 (§R21) and release v0.1.0: `v0.1.0` tagged on `main`; next: the output-neutral stages of the roadmap items and the Yahoo season-fresh port, then one batched Lane 2 round in the off-season
 
 **Orchestrator, 2026-12-09, early morning ET.** The owner ruled §R21 (`docs/plan/changelog.md`):

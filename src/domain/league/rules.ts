@@ -171,40 +171,76 @@ export function waiverOrderRuleOf(w: Pick<WaiverRules, "order_reset">): WaiverOr
   return w.order_reset === true ? "weekly_reset" : "unknown";
 }
 
-/** When the next waiver run happens and how that is known. */
+/**
+ * When the next waiver run happens and how that is known. Only `status` is stated by ESPN; every
+ * other basis is this server's inference and must be labelled so (changelog §R22).
+ */
 export interface NextWaiverRun {
   readonly at: IsoInstant | null;
-  /** `status` = `waiverNextExecutionDate`; `process_days_et` = the ET fallback (plan 06 §2); else unknown. */
-  readonly basis: "status" | "process_days_et" | "unknown";
+  /**
+   * `status` = `waiverNextExecutionDate` (stated); `player_waiver_date` = the earliest future
+   * `waiverProcessDate` a player on waivers carries (ESPN's own instant for that clear);
+   * `last_execution_time` = the last run's ET hour on the next process day; `process_days_et` = the
+   * `process_hour` read as ET (the weakest guess — observed 8 h wrong); else unknown.
+   */
+  readonly basis:
+    "status" | "player_waiver_date" | "last_execution_time" | "process_days_et" | "unknown";
+}
+
+/** Inputs beyond the league rules that sharpen the inference. */
+export interface NextWaiverRunOptions {
+  /** `waiverProcessDate` epoch-ms of the players now on waivers. */
+  readonly pool_dates_ms?: readonly number[];
 }
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
+/** A last run older than this no longer shows the cadence. */
+const CADENCE_MAX_AGE_MS = 14 * DAY_MS;
 
-/**
- * The next waiver run after `nowMs`: `status.waiverNextExecutionDate` when it is still ahead (plan
- * 07 A1; ADV OBJ-16); otherwise the first `process_days` day at `process_hour` read as US-Eastern
- * (plan 06 §2's fallback — unverified, a doctor warning); otherwise unknown. Never the calendar.
- */
-export function nextWaiverRun(w: WaiverRules, nowMs: number): NextWaiverRun {
-  const stated = w.next_execution === null ? null : Date.parse(w.next_execution);
-  if (stated !== null && stated > nowMs)
-    return { at: new Date(stated).toISOString(), basis: "status" };
-  const hour = w.process_hour;
-  const days = new Set(
-    w.process_days.filter((d) => WAIVER_DAYS.includes(d)).map((d) => d.toLowerCase()),
-  );
-  if (hour === null || days.size === 0 || !Number.isFinite(nowMs))
-    return { at: null, basis: "unknown" };
-  // walk whole hours from the next hour boundary: the first instant whose ET weekday is a process
-  // day and whose ET hour is the process hour (DST-safe; at most 8 days of hours)
+/** The first whole-hour instant after `nowMs` whose ET hour is `hour` on one of `days` (DST-safe). */
+function nextAtEtHour(days: ReadonlySet<string>, hour: number, nowMs: number): number | null {
   const start = Math.floor(nowMs / HOUR_MS) * HOUR_MS + HOUR_MS;
   for (let t = start; t <= start + 8 * DAY_MS; t += HOUR_MS) {
     const { day, hour: h } = easternDayHour(t);
-    if (h === hour && days.has(day))
-      return { at: new Date(t).toISOString(), basis: "process_days_et" };
+    if (h === hour && days.has(day)) return t;
   }
-  return { at: null, basis: "unknown" };
+  return null;
+}
+
+/**
+ * The next waiver run after `nowMs`, best source first: `status.waiverNextExecutionDate` when it
+ * is still ahead (plan 07 A1; ADV OBJ-16); else the earliest future `waiverProcessDate` among the
+ * players on waivers; else the time of day of `last_execution` (its ET hour) on the next process
+ * day; else `process_hour` read as US-Eastern (plan 06 §2's fallback — unverified, and observed 8 h
+ * late on 2026-12-09: process_hour 11 ran at 08:00Z); else unknown. Never the calendar.
+ */
+export function nextWaiverRun(
+  w: WaiverRules,
+  nowMs: number,
+  opts: NextWaiverRunOptions = {},
+): NextWaiverRun {
+  const stated = w.next_execution === null ? null : Date.parse(w.next_execution);
+  if (stated !== null && stated > nowMs)
+    return { at: new Date(stated).toISOString(), basis: "status" };
+  if (!Number.isFinite(nowMs)) return { at: null, basis: "unknown" };
+  const ahead = (opts.pool_dates_ms ?? []).filter((t) => Number.isFinite(t) && t > nowMs);
+  if (ahead.length > 0)
+    return { at: new Date(Math.min(...ahead)).toISOString(), basis: "player_waiver_date" };
+  const days = new Set(
+    w.process_days.filter((d) => WAIVER_DAYS.includes(d)).map((d) => d.toLowerCase()),
+  );
+  if (days.size === 0) return { at: null, basis: "unknown" };
+  const last = w.last_execution === null ? Number.NaN : Date.parse(w.last_execution);
+  if (Number.isFinite(last) && last <= nowMs && nowMs - last <= CADENCE_MAX_AGE_MS) {
+    const t = nextAtEtHour(days, easternDayHour(last).hour, nowMs);
+    if (t !== null) return { at: new Date(t).toISOString(), basis: "last_execution_time" };
+  }
+  if (w.process_hour === null) return { at: null, basis: "unknown" };
+  const t = nextAtEtHour(days, w.process_hour, nowMs);
+  return t === null
+    ? { at: null, basis: "unknown" }
+    : { at: new Date(t).toISOString(), basis: "process_days_et" };
 }
 
 // --- trades ----------------------------------------------------------------------------------------

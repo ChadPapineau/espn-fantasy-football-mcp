@@ -347,7 +347,10 @@ export type AnchorAgreement = "agrees" | "disagrees" | "unknown";
  */
 export function anchorAgreement(waiver: WaiverRules, statedMs: number): AnchorAgreement {
   const hourStart = Math.floor(statedMs / 3_600_000) * 3_600_000;
-  const et = nextWaiverRun({ ...waiver, next_execution: null }, hourStart - 1);
+  const et = nextWaiverRun(
+    { ...waiver, next_execution: null, last_execution: null },
+    hourStart - 1,
+  );
   if (et.at === null) return "unknown";
   return Date.parse(et.at) === hourStart ? "agrees" : "disagrees";
 }
