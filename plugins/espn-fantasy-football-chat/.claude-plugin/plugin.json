@@ -1,0 +1,18 @@
+{
+  "name": "espn-fantasy-football-chat",
+  "version": "1.0.0",
+  "description": "Format-aware fantasy-football decision Skills for your own ESPN league, for Claude chat. Skills only: the local, read-only MCP server is configured separately (eff print-config --client desktop).",
+  "author": {
+    "name": "Chad Papineau",
+    "url": "https://github.com/ChadPapineau"
+  },
+  "homepage": "https://github.com/ChadPapineau/espn-fantasy-football-mcp",
+  "repository": "https://github.com/ChadPapineau/espn-fantasy-football-mcp",
+  "license": "MIT",
+  "keywords": [
+    "espn",
+    "fantasy-football",
+    "mcp",
+    "read-only"
+  ]
+}

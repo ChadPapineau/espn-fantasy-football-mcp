@@ -77,8 +77,14 @@ describe("the plugin's server needs the build output (the premise)", () => {
     );
   });
 
-  it("the marketplace's one plugin is its own root, so a marketplace added from the clone installs the clone", () => {
-    expect(market.plugins.map((p) => [p.name, p.source])).toEqual([[plugin.name, "./"]]);
+  it("the marketplace's first plugin is its own root, so a marketplace added from the clone installs the clone", () => {
+    // the second entry is the committed chat copy (Skills only, no server), which the Claude
+    // Desktop chat installs from GitHub (scripts/skills/chat-marketplace.mjs); Claude Code installs
+    // the first by its id
+    expect(market.plugins.map((p) => [p.name, p.source])).toEqual([
+      [plugin.name, "./"],
+      ["espn-fantasy-football-chat", "./plugins/espn-fantasy-football-chat"],
+    ]);
   });
 });
 

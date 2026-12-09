@@ -14,6 +14,13 @@
       "description": "Format-aware fantasy-football analysis of your own ESPN league: a local, read-only MCP server plus decision Skills.",
       "version": "0.1.0",
       "license": "MIT"
+    },
+    {
+      "name": "espn-fantasy-football-chat",
+      "source": "./plugins/espn-fantasy-football-chat",
+      "description": "The same decision Skills for the Claude Desktop chat, which installs this from GitHub and updates it on its own. Skills only: the read-only server is configured separately (eff print-config --client desktop).",
+      "version": "1.0.0",
+      "license": "MIT"
     }
   ]
 }
