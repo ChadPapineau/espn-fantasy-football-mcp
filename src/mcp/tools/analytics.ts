@@ -1623,6 +1623,13 @@ export const waiversSchema = z.strictObject({
   mode_used: z.enum(["priority", "faab"]),
   phase: z.enum(["pre_run", "post_run"]),
   next_run_at: isoNull,
+  next_run_basis: z.enum([
+    "status",
+    "player_waiver_date",
+    "last_execution_time",
+    "process_days_et",
+    "unknown",
+  ]),
   last_run_at: isoNull,
   k: count.nullable(),
   // the usable weeks after the claim week, playoff weeks weighted by P(alive) under full (plan 07

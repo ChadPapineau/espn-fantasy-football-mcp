@@ -111,6 +111,35 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
   interpretations as built: H5/H6 turn soft only when the settings are older than the roster body by
   more than the settings TTL (1 day), and the user's `force_refresh` answers X1's gate shortcut only
   when the rosters are the older view.
+- **The chat Skills update themselves** (owner's request of 2026-12-09: "everything is automatically
+  updated and applied from code to chat in Claude Desktop"). `npm run build:chat-plugin` also writes a
+  committed, Skills-only marketplace copy, `plugins/espn-fantasy-football-chat/`, listed in
+  `.claude-plugin/marketplace.json`; the Claude Desktop chat adds this repository as a marketplace
+  (Customize > Plugins > Add marketplace, Sync automatically) and installs it, and a new version reaches
+  the account on its own. `plugins/espn-fantasy-football-chat.lock.json` records the content's digest and
+  bumps the version whenever the Skills change, and only then; `--check` and the unit suite refuse a
+  stale copy, lock or marketplace entry (`scripts/skills/chat-marketplace.mjs`,
+  `tests/skills/chat-marketplace.test.ts`). The uploadable zips remain as a manual fallback.
+
+### Changed
+
+- **The roster Skills play the long game** (owner's request after the 2026-12-09 briefing that said
+  moves barely mattered because the bye was clinched). Two new shared references,
+  `skills/_shared/references/long-game.md` and `usage-signals.md`, linked from `weekly`, `waivers`,
+  `roster-audit` and `schedule-plan`: every add, drop, start and claim is judged over all remaining
+  weeks through the playoffs, weighted by P(alive) and by confidence that far out; a five-part drop
+  test (remaining-weeks value, injury insurance, week-specific fit, chance he is gone when needed,
+  depth of the free pool) that prefers dropping from deep positions (D/ST, K, a second TE) over thin
+  ones (RB); bench spots and waiver priority as scarce assets (a free-agent add costs no priority);
+  the standing sets the target (a clinched team's target is weeks 16–17, never "this week does not
+  matter"). The coverage rule: waiver analysis runs one position per call (at most three), `warnings[]`
+  is read first, and a truncated list or a "no claim" result never covers a position the tool did not
+  evaluate (the tool reads one page of the pool when given several). `weekly` names the weakest
+  starting slot unprompted, runs the roster-audit view and prints a short Playoff outlook block.
+  `xfp_gap` is read by its sign (negative: scored above usage, a regression risk), with quarterback
+  change, target split, rival need and queue position as required checks and tool output labelled
+  apart from the Skill's reading. Skill text only; no `src/` change. By R21-1 a Skill change waits
+  for the batched Lane 2 round.
 
 ## [0.1.0] - 2026-12-09
 

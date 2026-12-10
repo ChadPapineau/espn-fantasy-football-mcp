@@ -15,7 +15,7 @@
       "espn_get_schedule": "sha256:994a130a0164ecb34a738b83f19428a4437b66c84978bf76ca7e11029eaf9e7c",
       "espn_project_players": "sha256:4a15ba0395a3e75b042597265a0360496265a3c99eb58a1359ac5e998a372507",
       "espn_analyze_lineup": "sha256:c6308e07a75d4f90750d9844d42d7a1609094561576a88f64ffe6b48d3c60f77",
-      "espn_analyze_waivers": "sha256:4b8ddb5b436ac84a69e8a840aab61eb8e454cc5fe4258b96af72e4ff13111601",
+      "espn_analyze_waivers": "sha256:e3fc14346bffaf65dc2715d52a5ec002cfecdb2d88eb6fbdeca49a89874f63cd",
       "espn_record_recommendation": "sha256:969703f3f5dfe5f99292065f0322f7af7b1e7bdf73e1d858cd3b0bd48fa3e3e2",
       "espn_analyze_retrospective": "sha256:dc96f2169ca62735526063b13490a667492a6ebe9dd31e41e44e66d5aaf533de",
       "espn_get_status": "sha256:bcae20e79d9172467afaff066b5b53513e1c6a6420184121c812f69a6d6c11b3",
@@ -35,7 +35,7 @@
       "espn_get_schedule": "sha256:994a130a0164ecb34a738b83f19428a4437b66c84978bf76ca7e11029eaf9e7c",
       "espn_project_players": "sha256:4a15ba0395a3e75b042597265a0360496265a3c99eb58a1359ac5e998a372507",
       "espn_analyze_lineup": "sha256:c6308e07a75d4f90750d9844d42d7a1609094561576a88f64ffe6b48d3c60f77",
-      "espn_analyze_waivers": "sha256:4b8ddb5b436ac84a69e8a840aab61eb8e454cc5fe4258b96af72e4ff13111601",
+      "espn_analyze_waivers": "sha256:e3fc14346bffaf65dc2715d52a5ec002cfecdb2d88eb6fbdeca49a89874f63cd",
       "espn_record_recommendation": "sha256:969703f3f5dfe5f99292065f0322f7af7b1e7bdf73e1d858cd3b0bd48fa3e3e2",
       "espn_analyze_retrospective": "sha256:dc96f2169ca62735526063b13490a667492a6ebe9dd31e41e44e66d5aaf533de",
       "espn_get_status": "sha256:bcae20e79d9172467afaff066b5b53513e1c6a6420184121c812f69a6d6c11b3",
@@ -126,14 +126,14 @@
       "E3 fx-10h questionable-late pre mc": "sha256:aae3e732249a6095a12941eda9a0a4f886433ab15005b7f6d876c92146f38c49",
       "P1 roster analysis fx-10h questionable-late": "sha256:a27c83d2078836ad7e38bb13c2db609f540b6f63cc9030395f9ddb930cc8db61",
       "P1 schedule fx-10h questionable-late weeks 5-7": "sha256:870b6609065c171648f760d56506c8c90b0357af0aef6af06c487c736be2ec36",
-      "E9 waivers ensemble fx-10h questionable-late": "sha256:ba8d5724e9ff5f9b48153b5ec8f5e27e0e187eca47567ee6724f4c29c55c6cb3"
+      "E9 waivers ensemble fx-10h questionable-late": "sha256:7a378285dd9a63e49e9579eb796c1498c5280a6c78fd31d9a17d475e7bf30a0d"
     }
   },
   "roster_calls": {
     "B1 roster all": "sha256:c7792c8c85c8544d6ab777b9bde96d2029ff5af92f0b99cc05f4c509a51705a3",
     "B1 roster team 3": "sha256:72652a831af8716afd190ce8bd1a616550549ce4c9af1be4e770a4fb00f9b6c0",
-    "E5 waivers default": "sha256:c2a381c28970190757795eda4502b326123a5062c4f3d715ec08eb165a8c6df0",
-    "E5 waivers RB WR": "sha256:71481eba1005f10b7b775cad162c0b35721aff6e8912d95050f025cac5b58b66",
+    "E5 waivers default": "sha256:81a5631673b9aec6db86721ed9a48b9dc2f46b2f8029eddd5bae2742f8c0913b",
+    "E5 waivers RB WR": "sha256:0ac737c4bcd2a4acd25b00241ae2e58225b838a401268a161d32502fd43de44e",
     "E6 trade offer": "sha256:70e53faff772fcce57ef868ee8d08cfed1b792d2e943db80cd3be01bee6d828a",
     "E7 injury cascade": "sha256:64dd3c852ba3b50ee1db091975f19432f91dc42688234b8043aceb2c909f0461",
     "E10 evidence": "sha256:37795d7e6ad834dbc6237f0a4cbeb8750bcb2c15cdc2f462ffb0c93214f47290",
@@ -163,13 +163,13 @@
       "E3 fx-10h questionable-late pre mc": "sha256:deaa77ac7e6c67d3dfbb28a34d5edd321384ba0b34562a1bbc24e7b70717cb86",
       "P1 roster analysis fx-10h questionable-late": "sha256:6bbfd34c3e1a667483fb68f547fc1c89d47121122e916876eed9ae9db7575d0f",
       "P1 schedule fx-10h questionable-late weeks 5-7": "sha256:e73a42f2db82b173a7f7e6835a8fc9a134b018f77e0fd1a374b692ae0ac0ac2b",
-      "E9 waivers ensemble fx-10h questionable-late": "sha256:787c0b720820e2fec542e751bd3b0d5218e7f7757a9c6985ac76d1230022acd8"
+      "E9 waivers ensemble fx-10h questionable-late": "sha256:4811881148f919e0790bba92c034e319a558f80086d3d72c8da8ea4bca23e31d"
     },
     "roster": {
       "B1 roster all": "sha256:c7792c8c85c8544d6ab777b9bde96d2029ff5af92f0b99cc05f4c509a51705a3",
       "B1 roster team 3": "sha256:72652a831af8716afd190ce8bd1a616550549ce4c9af1be4e770a4fb00f9b6c0",
-      "E5 waivers default": "sha256:4d788b3fc3fe20922e0a4029634b871e3632596fddb29495d45c9a7044d91177",
-      "E5 waivers RB WR": "sha256:c97860ecd6bd5d0d675eb9d437678c2ff6aea775a6f33f25c845d1197ced2919",
+      "E5 waivers default": "sha256:229c1762a30aabc5d3858519acebdf87eb48fae7205d3df997a99239b0d5ca2f",
+      "E5 waivers RB WR": "sha256:623f237988f673c1ed3f78ae5cc09365670e5b1a9c3b490f21ee895a60f3a2b3",
       "E6 trade offer": "sha256:70e53faff772fcce57ef868ee8d08cfed1b792d2e943db80cd3be01bee6d828a",
       "E7 injury cascade": "sha256:64dd3c852ba3b50ee1db091975f19432f91dc42688234b8043aceb2c909f0461",
       "E10 evidence": "sha256:37795d7e6ad834dbc6237f0a4cbeb8750bcb2c15cdc2f462ffb0c93214f47290",

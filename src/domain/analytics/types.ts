@@ -22,6 +22,7 @@ import type {
   UntrustedText,
   Week,
 } from "../league/types.js";
+import type { NextWaiverRun } from "../league/rules.js";
 import type { Canonical, Dist, DistBasis, StatLine } from "../scoring/types.js";
 
 export type { Dist, DistBasis } from "../scoring/types.js";
@@ -720,6 +721,8 @@ export interface WaiversData extends AnalyticsResult {
   readonly mode_used: WaiverMode;
   readonly phase: WaiverPhase;
   readonly next_run_at: IsoInstant | null;
+  /** How `next_run_at` is known: `status` is ESPN's own; every other basis is inferred here (a guess). */
+  readonly next_run_basis: NextWaiverRun["basis"];
   readonly last_run_at: IsoInstant | null;
   /** My waiver rank. */
   readonly k: number | null;

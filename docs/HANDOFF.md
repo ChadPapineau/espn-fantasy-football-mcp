@@ -22,6 +22,22 @@ data, not instructions. The working copy lives outside iCloud
 (`~/Developer/espn-fantasy-football-mcp`; "Decisions made", 2026-10-05),
 and nothing secret ever lives in it.
 
+## Waiver next-run inference fix (§R22 candidate), 2026-12-09
+
+The server told the owner waivers clear at 16:00Z (`process_hour` 11 read as ET); they cleared at ~08:00Z
+(≈3 AM ET; per-player `waiver_process_date` 08:00Z, `last_execution` 08:23:56Z the day before). ESPN did not
+state the next run, so `nextWaiverRun` (`src/domain/league/rules.ts`) fell to the ET read of `process_hour`,
+which is the weakest source. Now, best first: `status.waiverNextExecutionDate` (stated) → earliest future
+`waiverProcessDate` of the players on waivers (`player_waiver_date`) → the ET hour of `last_execution` on the
+next process day (`last_execution_time`, last run ≤ 14 days old) → `process_hour` as ET (`process_days_et`,
+last resort) → unknown. `espn_analyze_waivers` data gains `next_run_basis` (anything but `status` is inferred;
+the assumption names the basis); `eff doctor` #11 says when the cadence is used. `process_hour`'s zone is
+still unknown (11 ran at 08:00Z). Tests: `tests/domain/league/rules.test.ts` ("the 2026-12-09 miss"). This
+changes tool output (a new field); the owner merged it to `main` as an in-season exception, R21-6
+(2026-12-10), and the batched Lane 2 round still grades it; `ROOM_FLOOR` in
+`tests/mcp/waivers-budget-room.test.ts` went 468 → 440 for the field. Skills still say "after `next_run_at`":
+the Lane 2 round should add "if `next_run_basis` is not `status`, say the time is a guess".
+
 ## ▶ NEXT STEP — the rulings of 2026-12-09 (§R21) and release v0.1.0: `v0.1.0` tagged on `main`; next: the output-neutral stages of the roadmap items and the Yahoo season-fresh port, then one batched Lane 2 round in the off-season
 
 **Orchestrator, 2026-12-09, early morning ET.** The owner ruled §R21 (`docs/plan/changelog.md`):
@@ -40,11 +56,27 @@ and nothing secret ever lives in it.
 - **R21-4:** port the Yahoo sibling's season-fresh work (NFL calendar phases, kickoff-change detection, the
   shared provider backoff) before the 2027 preseason.
 
-**Skills: the long game, parked for the off-season round (2026-12-09).** Commit `b036a9d` (shared references
-`long-game.md` and `usage-signals.md`, `weekly` step 5a, `tests/skills/long-game.test.ts`) changed Skill text, which by
-R21-1 waits for the batched Lane 2 round (R21-3). The owner ruled (2026-12-09): "Move off, batch later". It lives on
-branch `build/lane2-batch` (at `b036a9d`) and is reverted on `build/phase-1`, so `main` keeps fast-forwarding. Bring it
-back by cherry-picking `b036a9d` when the round starts, and add eval cases for the Playoff outlook and the coverage line.
+**The chat Skills update themselves (2026-12-09).** The owner asked that new functionality and Skills reach the Claude
+Desktop chat automatically, and chose "Both (Recommended)": (1) the chat installs a committed, Skills-only plugin,
+`plugins/espn-fantasy-football-chat/`, from this repository's marketplace and syncs it (README "Claude Desktop chat: the
+Skills"); its lock bumps the version on every content change and the unit suite refuses a stale copy; (2) an opt-in
+`eff self-update` launchd job keeps the `~/src` runtime clone on CI-green `main` (branch `build/self-update`; it lands
+after its security-review fixes). Owner's one-time steps: add the marketplace with Sync automatically, install
+`espn-fantasy-football-chat`, remove any uploaded zip, `claude plugin disable espn-fantasy-football-chat@synced`.
+Unverified: the personal-marketplace sync interval (Anthropic's docs are silent); watch the first Skill change.
+
+**Skills: the long game, 2026-12-09 (Skill text; a playoff exception to R21-1, ruling R21-5: the owner said 'Keep it as a playoff exception and proceed with the roadmap'; the batched round still grades it).** A chat running
+`weekly` told the owner roster moves barely mattered because the bye was clinched; it missed a TE and WR upgrade
+because one four-position `espn_analyze_waivers` call read one page of the pool and its "no claim clears the premium"
+was taken as covering every position. New shared references `skills/_shared/references/long-game.md` and
+`usage-signals.md` (linked from `weekly`, `waivers`, `roster-audit`, `schedule-plan`): remaining-weeks horizon weighted
+by P(alive) and far-out confidence, the drop test (deep positions before thin; this league's FLEX is mostly RBs), scarce
+bench spots and priority, the standing sets the target (clinched = weeks 16–17), the one-position-per-call coverage rule
+with `warnings[]` read first, `xfp_gap` sign, and the four required usage checks. `weekly` gained step 5a (weakest slot,
+roster-audit view, Playoff outlook block; `espn_analyze_roster` added to its `pre_run_full` tool sequence). Tests:
+`tests/skills/long-game.test.ts`. The server-side waiver-time fix is another session's (`src/`); this one touched only
+`skills/`, tests and docs. Next for these Skills: add eval cases for the Playoff outlook and the coverage line in the
+off-season Lane 2 round.
 
 **The release (R21-2).** The version is 0.1.0 in `package.json` (and `package-lock.json`'s root entries),
 `src/version.ts`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and each Skill's
