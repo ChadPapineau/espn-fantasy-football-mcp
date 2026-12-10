@@ -51,7 +51,8 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
   comparator uses it for every week it scores, including weeks served before the apply, so `crps_espn`
   for past weeks can change (as an applied `weight_espn` already does). Every final-week set stored from this version on lists `position_cv.*`
   evaluations, so an older build reads each such set (and a tuned file holding `position_cv.*`) as
-  invalid.
+  invalid. Deferred to the batched Lane 2 round: Stage C (the retrospective's `coverage_1sd`
+  fields) and Stage D (the disagreement term).
 - **Roadmap C35 Stage 1 and 1b: the opponent's lineup as set against his best (domain only, not
   served).** `src/domain/analytics/opponent-lineup.ts` reads the opponent's set and best lineups and
   up to 30 seat issues (ids and enums only). E3's request takes a new option, `opponent_lineup`

@@ -132,7 +132,7 @@ output-neutral stage that can land under R21-1, and their output changes wait fo
   75606ac) and everything else it holds stay byte-identical. Note: every final-week set stored by a C17
   build lists `position_cv.*` evaluations, so a build before C17 reads each such set, and a tuned document
   carrying `position_cv.*`, as invalid (a downgrade shows "invalid" until the next retro). Stages C (retro
-  `coverage_1sd` fields) and D (the disagreement term) are deferred.
+  `coverage_1sd` fields) and D (the disagreement term) wait for the batched round.
 - 2026-12-09: C17 review fixes: E4, E8 and E9 read the applied `position_cv` (byte-identical with none
   applied, tested); the stored set is re-validated before put; no argmin for a position without active
   rows; no 1-sd verdict when the CV in effect is unknown. Follow-up: E13 now runs the dispersion fit on
@@ -160,6 +160,10 @@ output-neutral stage that can land under R21-1, and their output changes wait fo
   domain digests computed on 3a94781 and the cache at two clock times. Not built yet: stakes, leverage, the
   final-place table, the `scoringEnhancementType` rules field and the doctor row; S3 and S4 wait for the
   batched round.
+- 2026-12-10: summary of `build/roadmap-neutral` (all output-neutral under R21-1, every new behaviour
+  off by default): landed C35 S1/1b, C12 S1/S2, C7 A/B, C17 A/B, C25 S1 (part)/S2/2b. Deferred to the
+  batched Lane 2 round: C35 S2, C12 S3, C7 C, C17 C (and D), C25 S3/S4 (and the rest of S1). No new
+  ruling in `docs/plan/changelog.md` is needed.
 
 **The Yahoo season-fresh port (R21-4; the companion reuse plan).** Batch P2, the off-season "season-fresh
 core", before the 2027 preseason: the game calendar and season model (preseason, regular, postseason and
