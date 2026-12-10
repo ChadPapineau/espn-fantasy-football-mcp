@@ -39,6 +39,35 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
   waivers results (`espn_get_roster` as a control): byte-identical to the code before C12 under
   `espn`, and under `estimate` on the fixtures (ruling R21-1). `tests/mcp/espn-zero-q.test.ts` drives
   `estimate` end to end. Stored projections mark an overridden week in their trace.
+- **Roadmap C7 Stages A and B: roster snapshot integrity checks, `eff integrity` and the
+  `EFF_INTEGRITY` hook (default `off`, output unchanged).** `eff integrity [--week N] [--json]`
+  checks the newest stored roster snapshot with no ESPN request: a player on two rosters or twice in
+  one, the team set, a slot over its seats or not in the league, IR and roster limits, and ESPN's
+  injury status and NFL team against the official injury report (k/n with a 95 % interval; no flag
+  until the base rate is calibrated). It prints codes, counts and ESPN player and team ids only and
+  exits 1 on a hard finding. A holder that is not the roster's team (H3) is counted but held, because its base
+  rate is unknown. A team missing from the newest snapshot is found against the previous snapshot
+  run's teams (the store holds no league size). The nightly `eff snapshot roster` logs the same
+  summary (`espn.integrity.summary`), and `eff doctor` gains row 26. `EFF_INTEGRITY=log` checks every
+  roster read the tools make, and for waivers and trades the free-agent pool against the rosters, and
+  logs codes and counts; output stays byte-identical and no request is added. `EFF_INTEGRITY=warn`
+  re-reads a faulty roster read (or the older of the pool and the rosters) once when the call site's
+  audited reserve still fits the 3-request budget, and adds one `partial:` line when the fault
+  persists or could not be re-read (the live scoreboard's roster read, already its third, is never
+  re-read and says a fault as not re-read). It changes tool output, so it stays off by default until
+  the batched Lane 2 round, which also adds the tool-outputs sentence (Stage C).
+- Internal (C7): `src/domain/league/integrity.ts`, `src/domain/analytics/integrity-status.ts`,
+  `src/mcp/integrity.ts` (the hook, the reserve audit of all 14 `rostersOf` call sites, measured by
+  `tests/mcp/integrity-reserve-measured.test.ts` on a cold cache under core and full) and
+  `src/mcp/integrity-log.ts`; `cachedOnly` moved from `ops.ts` to `common.ts` unchanged. The golden
+  `fixtures/golden/output-neutral.json` gains `roster_calls` (every other roster-reading tool,
+  computed on the code before C7): byte-identical, with `tools/list`, the lists, the matchup and E1-fed
+  calls, under `EFF_INTEGRITY` unset, `off` and `log` (ruling R21-1); `log` is also proved
+  identical on a cold cache and a rejected stored session (`tests/mcp/integrity-log-neutral.test.ts`);
+  `warn` is tested on its own. The design is committed as `docs/evals/c7-integrity.md`, with the
+  interpretations as built: H5/H6 turn soft only when the settings are older than the roster body by
+  more than the settings TTL (1 day), and the user's `force_refresh` answers X1's gate shortcut only
+  when the rosters are the older view.
 
 ## [0.1.0] - 2026-12-09
 

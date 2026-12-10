@@ -55,6 +55,7 @@ import {
   fallbackWarning,
   unavailableUnlessRefused,
 } from "./common.js";
+import { integritySite } from "../integrity.js";
 import { rostersOf } from "./roster.js";
 import {
   count,
@@ -593,7 +594,15 @@ export const getPlayerOutlook = defineTool({
     let players: readonly PlatformPlayer[];
     if ("team_id" in args.players) {
       const team = args.players.team_id;
-      const rosters = await rostersOf(ctx, current, inputs, warnings, args, team);
+      const rosters = await rostersOf(
+        ctx,
+        current,
+        inputs,
+        warnings,
+        args,
+        team,
+        integritySite(ctx, "get_player_outlook"),
+      );
       const r = rosters.find((x) => x.team.team_id === team);
       if (r === undefined) throw new EffError("NOT_FOUND");
       players = r.entries.map((e) => e.player);

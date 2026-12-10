@@ -31,6 +31,13 @@ import type { InputStamp } from "../envelope.js";
 import { EffError } from "../errors.js";
 import { defineTool, type ToolContext } from "../define.js";
 import {
+  checkedFallback,
+  checkedRosters,
+  integrityModeOf,
+  integritySite,
+  type IntegritySite,
+} from "../integrity.js";
+import {
   crosswalkOf,
   isOptionalReadFailure,
   leagueOf,
@@ -272,6 +279,11 @@ export function rosterSummary(roster: Roster, slots: RosterSlots): RosterSummary
 /**
  * Every team's roster for a week (one mRoster request). On drift or an outage, my team's nightly
  * snapshot is served stale when it exists and covers the week (plan 07 B1 degradation).
+ *
+ * Roadmap C7 Stage B: under EFF_INTEGRITY `log` or `warn` the body goes through the integrity hook
+ * (src/mcp/integrity.ts); `integrity` is the call site's declared reserve — the upstream reads it may
+ * still make — and a site that declares none is never re-read. Under `off` (the default) the hook is
+ * never entered: the read and its one `take` are exactly as before.
  */
 export async function rostersOf(
   ctx: ToolContext,
@@ -280,10 +292,12 @@ export async function rostersOf(
   warnings: string[],
   args: { force_refresh?: boolean | undefined; allow_stale?: boolean | undefined } = {},
   fallbackTeam: number | null = null,
+  integrity: IntegritySite | null = null,
 ): Promise<readonly Roster[]> {
   try {
     const got = await ctx.services.platform.getRosters(leagueRef(ctx), w, readOpts(ctx, args));
-    return take(ctx, got, inputs);
+    if (integrityModeOf(ctx) === "off") return take(ctx, got, inputs);
+    return await checkedRosters(ctx, w, got, inputs, integrity, args);
   } catch (e) {
     // an outage or a session refusal (said by the session line) falls back to the snapshot; a bug
     // is INTERNAL (changelog §R11, R11-4)
@@ -297,6 +311,7 @@ export async function rostersOf(
       error: e,
     });
     if (input === null || snap === undefined) throw e;
+    if (integrityModeOf(ctx) !== "off") await checkedFallback(ctx, w, snap.roster, snap.taken_at);
     inputs.push(input);
     warnings.push(
       fallbackWarning(
@@ -407,7 +422,15 @@ export const getRoster = defineTool({
     const w = weekOf(league, args.week);
     const slots = await slotsOf(ctx, inputs);
     const team = args.all ? null : teamOf(league, args.team_id);
-    const rosters = await rostersOf(ctx, w, inputs, warnings, args, team);
+    const rosters = await rostersOf(
+      ctx,
+      w,
+      inputs,
+      warnings,
+      args,
+      team,
+      integritySite(ctx, "get_roster", args.all ? 1 : 0),
+    );
     // optional: an outage, a refusal or a dataset past its hard limit answers without kickoffs, said
     // by cause (changelog §R12, R12-4 and R12-5); a bug is INTERNAL
     const got = await optionalScheduleOf(

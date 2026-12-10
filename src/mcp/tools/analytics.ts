@@ -108,8 +108,10 @@ import {
   optionalScheduleOf,
   scheduleWarning,
   fallbackWarning,
+  type FreshnessArgs,
   type RosReading,
 } from "./common.js";
+import { crossChecked, integrityModeOf, integritySite } from "../integrity.js";
 import { rostersOf } from "./roster.js";
 import {
   canonical,
@@ -1177,7 +1179,15 @@ export const analyzeLineupTool = defineTool({
     const settings = await settingsOf(ctx, inputs);
     const slots = await slotsOf(ctx, inputs);
     const rules = await rulesOf(ctx, inputs);
-    const rosters = await rostersOf(ctx, w, inputs, warnings, args, team);
+    const rosters = await rostersOf(
+      ctx,
+      w,
+      inputs,
+      warnings,
+      args,
+      team,
+      integritySite(ctx, "analyze_lineup"),
+    );
     const mine = rosters.find((r) => r.team.team_id === team);
     if (mine === undefined) throw new EffError("NOT_FOUND");
     // an optional read (changelog §R13, R13-2; R11-4): a budget shortfall, an outage or a session
@@ -1727,6 +1737,23 @@ export function defaultWaiverMarket(slots: Pick<RosterSlots, "slots">): {
 }
 
 /**
+ * The pool pages candidatePool reads for these arguments (each one request when uncached): one for
+ * named candidates, the default market, no positions or more than E5_POOL_PAGES positions; else one
+ * per position. Roadmap C7 Stage B counts them into the waivers' integrity reserve.
+ */
+export function poolPageCount(
+  positions: readonly string[] | undefined,
+  ids: readonly number[] | undefined,
+  slots: Pick<RosterSlots, "slots">,
+): number {
+  if (ids !== undefined) return 1;
+  const market = positions === undefined ? defaultWaiverMarket(slots) : { slot: null, positions };
+  if (market.slot !== null) return 1;
+  const n = market.positions.length;
+  return n === 0 || n > E5_POOL_PAGES ? 1 : n;
+}
+
+/**
  * The players E5 prices. Named `candidates` are read by id. With no positions, the default market
  * (defaultWaiverMarket: the flex slot's page, said in a warning); with ≤ E5_POOL_PAGES positions,
  * one page per position — each its best E5_POSITION_PAGE available players by ESPN's rest-of-season
@@ -1745,13 +1772,14 @@ export async function candidatePool(
   inputs: InputStamp[],
   slots: Pick<RosterSlots, "slots">,
   warnings: string[],
+  fresh: FreshnessArgs = {},
 ): Promise<PlatformPlayer[]> {
   if (ids !== undefined) {
     const got = await ctx.services.platform.getPlayers(
       leagueRef(ctx),
       ids.map((id) => ({ platform: "espn" as const, id })),
       w,
-      readOpts(ctx),
+      readOpts(ctx, fresh),
     );
     return [...take(ctx, got, inputs)];
   }
@@ -1760,7 +1788,7 @@ export async function candidatePool(
       leagueRef(ctx),
       { status: "AVAILABLE", position, sort: "projection_ros", week: w, injured: null },
       { limit, offset: 0 },
-      readOpts(ctx),
+      readOpts(ctx, fresh),
     );
     return take(ctx, got, inputs).items;
   };
@@ -2144,10 +2172,20 @@ export const analyzeWaiversTool = defineTool({
       warnings.push(
         "value_source ensemble needs EFF_TOOLSET=full: valued on ESPN's rest-of-season projection",
       );
-    const rosters = await rostersOf(ctx, w, inputs, warnings, args, team);
-    const mine: Roster | undefined = rosters.find((r) => r.team.team_id === team);
-    if (mine === undefined) throw new EffError("NOT_FOUND");
-    const pool = await candidatePool(
+    const rostersRead = await rostersOf(
+      ctx,
+      w,
+      inputs,
+      warnings,
+      args,
+      team,
+      integritySite(ctx, "analyze_waivers", () =>
+        poolPageCount(args.positions, args.candidates, slots),
+      ),
+    );
+    if (!rostersRead.some((r) => r.team.team_id === team)) throw new EffError("NOT_FOUND");
+    const poolFrom = inputs.length;
+    const poolRead = await candidatePool(
       ctx,
       w,
       args.positions,
@@ -2156,6 +2194,31 @@ export const analyzeWaiversTool = defineTool({
       slots,
       warnings,
     );
+    // roadmap C7 Stage B: X1, the pool against the rosters (EFF_INTEGRITY log/warn only; under
+    // `off` nothing runs and the two reads are used as read)
+    const { rosters, pool } =
+      integrityModeOf(ctx) === "off"
+        ? { rosters: rostersRead, pool: poolRead }
+        : await crossChecked(
+            ctx,
+            w,
+            rostersRead,
+            {
+              players: poolRead,
+              from: poolFrom,
+              to: inputs.length,
+              pages: poolPageCount(args.positions, args.candidates, slots),
+              reread: (into, scratch) =>
+                candidatePool(ctx, w, args.positions, args.candidates, into, slots, scratch, {
+                  force_refresh: true,
+                }),
+            },
+            inputs,
+            integritySite(ctx, "analyze_waivers"),
+            args,
+          );
+    const mine: Roster | undefined = rosters.find((r) => r.team.team_id === team);
+    if (mine === undefined) throw new EffError("NOT_FOUND");
     // an optional read (changelog §R13, R13-2; R11-4): a budget shortfall, an outage or a session
     // refusal prices the claims at the cold-start rank, said by cause; a bug is INTERNAL
     let stFailure: unknown = null;

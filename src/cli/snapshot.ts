@@ -32,6 +32,15 @@ import type { EspnProjectionSnapshot } from "../domain/analytics/types.js";
 import { isLeagueWideMismatch, statLineFromEspn, verify } from "../domain/scoring/index.js";
 import type { ScoringSettings } from "../domain/scoring/types.js";
 import type { StoreFactory } from "../store/types.js";
+import {
+  actionableOf,
+  integrityCounts,
+  scheduleTeamUnion,
+  type NormalizeDrops,
+} from "../domain/league/integrity.js";
+import type { League, Stamped } from "../domain/league/types.js";
+import { createUpstreamBudget, type UpstreamBudget } from "../providers/platform.js";
+import { checkSnapshotSet, type SnapshotSet } from "./integrity.js";
 import { localDay } from "./credential-check.js";
 import {
   endJob,
@@ -160,6 +169,64 @@ interface BoxEntry {
   > | null;
 }
 
+/**
+ * The snapshot set's integrity line (roadmap C7 Stage A; docs/evals/c7-integrity.md §2): the
+ * checks of src/cli/integrity.ts on the rosters just stored, logged as `espn.integrity.summary` with codes and
+ * counts only. Zero requests beyond the job's own: the slots are the ones the job read, else cached;
+ * the standings and schedule (H4's comparison sets) are read from cache only. Never throws: a failure
+ * is logged and the job goes on.
+ */
+export async function logSnapshotIntegrity(
+  run: Pick<JobRun, "stack" | "store">,
+  log: Logger,
+  o: {
+    readonly league: League;
+    readonly set: SnapshotSet;
+    readonly slots: Stamped<RosterSlots> | null;
+    readonly drops: NormalizeDrops | null;
+    readonly season: number;
+    readonly nowMs: number;
+  },
+): Promise<void> {
+  try {
+    const p = run.stack.provider;
+    const ref = run.stack.ref;
+    const cached = async <T>(read: (budget: UpstreamBudget) => Promise<T>): Promise<T | null> => {
+      try {
+        return await read(createUpstreamBudget("snapshot-integrity", o.nowMs, 0));
+      } catch {
+        return null;
+      }
+    };
+    const slots = o.slots ?? (await cached((budget) => p.getRosterSlots(ref, { budget })));
+    const standings = await cached((budget) => p.getStandings(ref, { budget }));
+    const matchups = await cached((budget) => p.getMatchups(ref, { budget }));
+    const r = checkSnapshotSet(o.set, {
+      slots: slots?.value ?? null,
+      settingsFetchedAt: slots?.stamp.fetched_at ?? null,
+      leagueSize: o.league.size,
+      otherTeamSets: {
+        standings: standings === null ? null : standings.value.teams.map((t) => t.team_id),
+        schedule: matchups === null ? null : scheduleTeamUnion(matchups.value),
+      },
+      normalize: o.drops,
+      official: {
+        datasets: run.store.datasets,
+        crosswalk: run.store.repos.crosswalk,
+        season: o.season,
+      },
+    });
+    log.info("espn.integrity.summary", {
+      week: r.week,
+      counts: integrityCounts(r.report),
+      unchecked: r.report.unchecked,
+      hard: actionableOf(r.report).length,
+    });
+  } catch (e) {
+    log.warn("espn.integrity.summary_failed", { error: e instanceof Error ? e.name : "error" });
+  }
+}
+
 /** `eff snapshot roster [--pre-kickoff]`. */
 export async function snapshotRoster(
   io: CliIo,
@@ -192,7 +259,12 @@ export async function snapshotRoster(
     const ref = run.stack.ref;
     const league = (await run.stack.provider.getLeague(ref)).value;
     const week = league.clock.current_scoring_period;
-    const rosters = (await run.stack.provider.getRosters(ref, week)).value;
+    const rostersGot = await run.stack.provider.getRosters(ref, week);
+    const rosters = rostersGot.value;
+    // roadmap C7 S3: this read's normalisation drops. getRosters normalises and records the counts
+    // synchronously on every call, cached or not, and the job makes no other mRoster read, so the
+    // newest counts are this read's (tests/providers/espn/normalize-counts.test.ts)
+    const drops = run.stack.provider.normalizeCountsOf("mRoster");
     const takenAt = io.clock.nowIso();
     for (const r of rosters)
       run.store.repos.rosterSnapshots.put({
@@ -205,6 +277,7 @@ export async function snapshotRoster(
       rosters.find((r) => r.is_mine) ??
       rosters.find((r) => config.teamId !== null && r.team.team_id === config.teamId);
     const lines = [`${job}: ${String(rosters.length)} roster(s) stored for week ${String(week)}`];
+    let slotsRead: Stamped<RosterSlots> | null = null;
     if (mine !== undefined) {
       const [, prev] = run.store.repos.rosterSnapshots.latestTwo(mine.team.team_id);
       const text =
@@ -219,7 +292,9 @@ export async function snapshotRoster(
       // espn_get_status's checks[] clear with the fix; an invalid IR with no open check raises one
       // and alerts — the next healthy player in IR is a new check and a new alert (as is an invalid
       // IR right after a snapshot that read it valid, should a failed close have left a check open).
-      const slots = (await run.stack.provider.getRosterSlots(ref)).value;
+      const slotsGot = await run.stack.provider.getRosterSlots(ref);
+      slotsRead = slotsGot;
+      const slots = slotsGot.value;
       const ir = auditIr(seatsOf(mine), slots);
       const prevIrValid = prev === undefined ? null : !auditIr(seatsOf(prev.roster), slots).invalid;
       const openIr = hasOpenCheck(run, "ir_invalid");
@@ -254,6 +329,16 @@ export async function snapshotRoster(
           );
       }
     }
+    // roadmap C7 Stage A: the stored set's integrity, logged as codes and counts (no stdout line, no
+    // checks[] entry, no request: the comparison views are read from cache only)
+    await logSnapshotIntegrity(run, log, {
+      league,
+      set: { week, taken_at: takenAt, rosters },
+      slots: slotsRead,
+      drops,
+      season: config.season,
+      nowMs: now,
+    });
     // the golden check on the just-finalised week, once per week (T-08)
     const finalWeek = week - 1;
     const state = readJobState(config.cacheDir);

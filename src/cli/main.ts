@@ -13,6 +13,7 @@ import { runCrosswalkRebuild } from "./crosswalk.js";
 import { doctor } from "./doctor.js";
 import { EXIT, UsageError } from "./exit.js";
 import { installLaunchd, uninstallLaunchd } from "./install-launchd.js";
+import { integrity, parseIntegrityWeek } from "./integrity.js";
 import { NO_INTERRUPTS, type Interrupts } from "./interrupt.js";
 import { tolerateClosedPipe, writeLine, type CliIo } from "./io.js";
 import { backup, prune } from "./maintenance.js";
@@ -67,6 +68,7 @@ export const COMMANDS = [
   "uninstall",
   "tune",
   "smoke",
+  "integrity",
   "version",
   "help",
   "selftest-read",
@@ -124,6 +126,9 @@ export const USAGE = `usage: eff <command> [options]
                               --apply writes them (you, in your own terminal; asks to confirm)
   smoke [--week N] [--json]   the live smoke against your league: settings, one roster, one pool
                               page, one completed week scored per stat, the probe diff (never CI)
+  integrity [--week N] [--json]
+                              check the newest stored roster snapshot (a player on two rosters,
+                              the team set, slots, official injury status); no ESPN request
   version [--json]            print the version
   help                        this text
 
@@ -213,6 +218,7 @@ const SPECS: Readonly<Record<string, { options: Options; positionals: number }>>
     positionals: 0,
   },
   smoke: { options: { json: { type: "boolean" }, week: { type: "string" } }, positionals: 0 },
+  integrity: { options: { json: { type: "boolean" }, week: { type: "string" } }, positionals: 0 },
   version: { options: { json: { type: "boolean" } }, positionals: 0 },
   help: { options: {}, positionals: 0 },
   "selftest-read": {
@@ -507,6 +513,11 @@ export async function main(
     switch (command) {
       case "status":
         return await status(io, config, log, { json: flag(p, "json") });
+      case "integrity":
+        return await integrity(io, config, log, {
+          week: parseIntegrityWeek(str(p, "week")),
+          json: flag(p, "json"),
+        });
       case "refresh": {
         // the run honours cancellation (src/cli/refresh.ts): the step in flight ends at once and
         // publishes nothing, no later step starts, exit 1. So it claims the signals for the run

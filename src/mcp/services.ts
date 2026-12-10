@@ -10,6 +10,7 @@ import type {
   CredentialStoreKind,
   DriftStatus,
   EspnZeroQMode,
+  IntegrityMode,
   SeedingMode,
   Toolset,
   WeatherSource,
@@ -282,6 +283,12 @@ export interface McpServerOptions {
    * `espn` = ESPN's 0 is served, exactly as before; `estimate` = the override (espn-zero.ts).
    */
   readonly espnZeroQ?: EspnZeroQMode;
+  /**
+   * `EFF_INTEGRITY` (roadmap C7 Stage B; src/mcp/integrity.ts): the roster integrity hook. Omitted
+   * or `off` = no check, exactly as before; `log` = checks and log events only (output unchanged);
+   * `warn` = one re-read within the call site's reserve, then a `partial` line (changes output).
+   */
+  readonly integrity?: IntegrityMode;
   /** Fixture mode only: the echo-spike nonce placed in the `instructions` (plan 10 A11b). */
   readonly spikeNonce?: string;
   /** EFF_ENABLE_WRITES=true was set (reported, never honoured — plan 02 §3.2; PHASE W SEAM). */

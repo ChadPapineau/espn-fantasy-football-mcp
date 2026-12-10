@@ -59,6 +59,12 @@ export interface OutputNeutralGolden {
     readonly core: Record<string, string>;
     readonly full: Record<string, string>;
   };
+  /**
+   * Roadmap C7 Stage B: every other tool that reads the league's rosters (rostersOf's 14 call sites
+   * and the live scoreboard's direct read), under `full`, through the fixture server with the
+   * datasets seeded — the tools EFF_INTEGRITY hooks.
+   */
+  readonly roster_calls: Record<string, string>;
 }
 
 /**
@@ -195,7 +201,9 @@ export const MATCHUP_CALLS: readonly {
  * Each MATCHUP_CALLS whole result (every content block with each JSON text masked, the masked
  * `structuredContent`, `isError`), serialised, by name.
  */
-export async function matchupCallTexts(): Promise<Record<string, string>> {
+export async function matchupCallTexts(
+  env: Record<string, string> = {},
+): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   for (const m of MATCHUP_CALLS) {
     const at =
@@ -204,6 +212,7 @@ export async function matchupCallTexts(): Promise<Record<string, string>> {
       env: {
         EFF_TOOLSET: "full",
         ...(m.fixtureDir === null ? {} : { EFF_FIXTURE_DIR: m.fixtureDir }),
+        ...env,
       },
       teamId: m.teamId,
       clock: at,
@@ -599,6 +608,195 @@ export async function projectionCallTexts(
   return out;
 }
 
+// --- roster-reading tool calls (roadmap C7 Stage B: EFF_INTEGRITY off/log must leave them as frozen) --
+
+/**
+ * The roster calls' masked keys: the datasets' `age_s` (AGE_KEYS), at any depth. E11's `window` is
+ * masked by path only (ROSTER_PATH_MASKS): its `from` and `to` are the call's instant less
+ * `since_days`, read off the running clock to the millisecond; a `window` anywhere else is compared.
+ */
+export const ROSTER_MASK: ReadonlySet<string> = AGE_KEYS;
+
+/** The served paths masked per held roster call (E11's clock-derived `data.window` only). */
+export const ROSTER_PATH_MASKS: Readonly<Record<string, readonly (readonly string[])[]>> = {
+  "E11 league activity": [["data", "window"]],
+};
+
+/** `value` with each path's value replaced by "<masked>" (a path the value lacks is left alone). */
+export function maskPaths(value: unknown, paths: readonly (readonly string[])[]): unknown {
+  let out = value;
+  for (const p of paths) {
+    const set = (v: unknown, i: number): unknown => {
+      if (v === null || typeof v !== "object" || Array.isArray(v)) return v;
+      const k = p[i];
+      if (k === undefined || !Object.hasOwn(v, k)) return v;
+      const o = v as Record<string, unknown>;
+      return { ...o, [k]: i === p.length - 1 ? "<masked>" : set(o[k], i + 1) };
+    };
+    out = set(out, 0);
+  }
+  return out;
+}
+
+/** A probe of the call's world before the held call: my roster's ids by position, team 3's. */
+interface RosterProbe {
+  readonly mine: readonly { readonly player_id: number; readonly position: string }[];
+  readonly team3: readonly { readonly player_id: number; readonly position: string }[];
+}
+
+/**
+ * The first id of `position` in a probed roster. Throws when there is none: a held call must run
+ * its success path (an error result for a placeholder id would say nothing about the hook).
+ */
+function probeId(
+  rows: readonly { readonly player_id: number; readonly position: string }[],
+  position: string,
+): number {
+  const id = rows.find((x) => x.position === position)?.player_id;
+  if (id === undefined) throw new Error(`roster probe: no ${position} on the probed roster`);
+  return id;
+}
+
+/** The roster-reading calls the golden holds (fx-10h base, team 2, its clock, `full`). */
+export const ROSTER_CALLS: readonly {
+  readonly name: string;
+  readonly tool: string;
+  readonly args: (p: RosterProbe) => Record<string, unknown>;
+}[] = [
+  { name: "B1 roster all", tool: "espn_get_roster", args: () => ({ all: true }) },
+  { name: "B1 roster team 3", tool: "espn_get_roster", args: () => ({ team_id: 3, week: 5 }) },
+  { name: "E5 waivers default", tool: "espn_analyze_waivers", args: () => ({}) },
+  {
+    name: "E5 waivers RB WR",
+    tool: "espn_analyze_waivers",
+    args: () => ({ positions: ["RB", "WR"] }),
+  },
+  {
+    name: "E6 trade offer",
+    tool: "espn_analyze_trade",
+    args: (p) => ({
+      offer: {
+        partner_team_id: 3,
+        give: [probeId(p.mine, "WR")],
+        get: [probeId(p.team3, "RB")],
+      },
+      seed: 9,
+    }),
+  },
+  {
+    name: "E7 injury cascade",
+    tool: "espn_analyze_injury_cascade",
+    args: (p) => ({
+      player: { player_ids: [probeId(p.mine, "RB")] },
+      assume_weeks_out: 2,
+    }),
+  },
+  {
+    name: "E10 evidence",
+    tool: "espn_analyze_evidence",
+    args: (p) => ({
+      player: { player_ids: [probeId(p.mine, "RB")] },
+    }),
+  },
+  {
+    name: "E11 league activity",
+    tool: "espn_analyze_league_activity",
+    args: () => ({ since_days: 30 }),
+  },
+  {
+    name: "E3 season",
+    tool: "espn_analyze_matchup",
+    args: () => ({ mode: "season", n_sims: 2000, seed: 2026 }),
+  },
+  {
+    name: "E4 replacement ros",
+    tool: "espn_analyze_replacement",
+    args: () => ({ horizon: "ros" }),
+  },
+  {
+    name: "C4 outlook team",
+    tool: "espn_get_player_outlook",
+    args: () => ({ players: { team_id: 2 } }),
+  },
+  { name: "A4 live scoreboard", tool: "espn_get_live_scoreboard", args: () => ({}) },
+  { name: "D2 injuries my roster", tool: "espn_get_injuries", args: () => ({}) },
+  {
+    name: "D1 player usage team 2",
+    tool: "espn_get_player_usage",
+    args: () => ({ players: { team_id: 2 } }),
+  },
+];
+
+/**
+ * Each ROSTER_CALLS whole result under `full` in a world of its own (fx-10h, the datasets seeded, the
+ * CPU deadline off), serialised, by name. Before the held call the world reads two rosters through
+ * the platform (the probe the arguments need), so every held call starts from the same warm cache.
+ */
+export async function rosterCallTexts(
+  env: Record<string, string> = {},
+  extra: ReadonlySet<string> = ROSTER_MASK,
+): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const dir = path.join(ESPN_FIXTURES, "fx-10h");
+  const at = toIso(derivedLeagueClock(dir) ?? Date.parse(T0));
+  for (const m of ROSTER_CALLS) {
+    const world = await makeWorld({
+      env: { EFF_TOOLSET: "full", EFF_FIXTURE_DIR: dir, ...env },
+      teamId: 2,
+      clock: at,
+      publishEspn: false,
+    });
+    try {
+      await seedDatasets(world.store, {
+        storePath: storePath(world.cache),
+        datasetDir: datasetDir(world.cache),
+        cache: world.cache,
+        clock: world.clock,
+        season: SEASON,
+        fixtureDir: dir,
+      });
+      world.store.reopenChangedDatasets();
+      clearMatchupMemo();
+      const ref = world.services.league;
+      const rows = async (team: number) =>
+        (await world.services.platform.getRoster({ league: ref, team_id: team }, 5)).value.entries
+          .map((e) => ({ player_id: e.player.ref.id, position: e.player.position }))
+          .sort((a, b) => a.player_id - b.player_id);
+      const probe: RosterProbe = { mine: await rows(2), team3: await rows(3) };
+      const c = await connect(world, { options: { toolset: "full", cpuDeadlineMs: null } });
+      try {
+        const r = await c.client.callTool(
+          { name: m.tool, arguments: m.args(probe) },
+          { timeout: 300_000 },
+        );
+        const paths = ROSTER_PATH_MASKS[m.name] ?? [];
+        out[m.name] = resultText(m.name, paths.length === 0 ? r : maskResultPaths(r, paths), extra);
+      } finally {
+        await c.close();
+      }
+    } finally {
+      world.cleanup();
+    }
+  }
+  return out;
+}
+
+/** A tool result with `paths` masked in each JSON text block and in `structuredContent`. */
+function maskResultPaths(r: unknown, paths: readonly (readonly string[])[]): unknown {
+  const res = r as { content: { type: string; text?: string }[]; structuredContent?: unknown };
+  return {
+    ...res,
+    content: res.content.map((b) =>
+      b.type === "text" && typeof b.text === "string"
+        ? { ...b, text: JSON.stringify(maskPaths(JSON.parse(b.text), paths)) }
+        : b,
+    ),
+    ...(res.structuredContent === undefined
+      ? {}
+      : { structuredContent: maskPaths(res.structuredContent, paths) }),
+  };
+}
+
 export const hashAll = (m: Record<string, string>): Record<string, string> =>
   Object.fromEntries(Object.entries(m).map(([k, v]) => [k, sha256(v)]));
 
@@ -606,7 +804,7 @@ export const hashAll = (m: Record<string, string>): Record<string, string> =>
 export async function buildOutputNeutral(): Promise<OutputNeutralGolden> {
   return {
     $comment:
-      "Changelog §R21, R21-1: sha256 of the served bytes an output-neutral src/ change must keep — tools/list per tool (core, full), the prompts, resources and resource-template lists and every listed resource's contents (core, full), espn_analyze_matchup whole fixture results (every content block, structuredContent and isError; as_of, fetched_at and request_id masked), E3 pre/live domain outcomes and (roadmap C12) the E1-fed tool results with the nflverse fixtures published — espn_project_players and espn_analyze_lineup (core, full); espn_analyze_matchup, espn_analyze_roster, espn_analyze_schedule and espn_analyze_waivers with value_source ensemble (full); and espn_get_roster (core, full) as a control E1 does not feed — with the datasets' age_s also masked. The C12 digests were computed by these helpers on a git-archive tree of 6280aae (before C12 changed src/). Written by tests/golden/freeze-output-neutral.ts from the committed code; compared by tests/golden/output-neutral.test.ts. Re-freeze only with a change that is meant to alter the served output (it re-opens Lane 2).",
+      "Changelog §R21, R21-1: sha256 of the served bytes an output-neutral src/ change must keep — tools/list per tool (core, full), the prompts, resources and resource-template lists and every listed resource's contents (core, full), espn_analyze_matchup whole fixture results (every content block, structuredContent and isError; as_of, fetched_at and request_id masked), E3 pre/live domain outcomes and (roadmap C12) the E1-fed tool results with the nflverse fixtures published — espn_project_players and espn_analyze_lineup (core, full); espn_analyze_matchup, espn_analyze_roster, espn_analyze_schedule and espn_analyze_waivers with value_source ensemble (full); and espn_get_roster (core, full) as a control E1 does not feed — with the datasets' age_s also masked. The C12 digests were computed by these helpers on a git-archive tree of 6280aae (before C12 changed src/). Roadmap C7 Stage B adds roster_calls: every other tool that reads the league's rosters (espn_get_roster all and team, espn_analyze_waivers default and by position, espn_analyze_trade, espn_analyze_injury_cascade, espn_analyze_evidence, espn_analyze_league_activity, espn_analyze_matchup season, espn_analyze_replacement, espn_get_player_outlook, espn_get_live_scoreboard, espn_get_injuries, espn_get_player_usage) under full on fx-10h with the datasets seeded, age_s and E11's clock-derived data.window (by path) masked; computed by these helpers on a git-archive tree of 3c1e296 (before C7 changed src/). Written by tests/golden/freeze-output-neutral.ts from the committed code; compared by tests/golden/output-neutral.test.ts. Re-freeze only with a change that is meant to alter the served output (it re-opens Lane 2).",
     tools_list: { core: await toolsList("core"), full: await toolsList("full") },
     server_lists: { core: await serverLists("core"), full: await serverLists("full") },
     matchup_calls: hashAll(await matchupCallTexts()),
@@ -615,5 +813,6 @@ export async function buildOutputNeutral(): Promise<OutputNeutralGolden> {
       core: hashAll(await projectionCallTexts("core")),
       full: hashAll(await projectionCallTexts("full")),
     },
+    roster_calls: hashAll(await rosterCallTexts()),
   };
 }

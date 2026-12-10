@@ -137,6 +137,7 @@ import {
   teamOf,
   turn,
   withinBudget,
+  type FreshnessArgs,
   type RosReading,
 } from "./common.js";
 import {
@@ -153,6 +154,7 @@ import {
   valueWeeks,
   type LeagueBasics,
 } from "./p1-common.js";
+import { crossChecked, integrityModeOf, integritySite } from "../integrity.js";
 import { rostersOf } from "./roster.js";
 import { universeOf, type UniverseRow } from "./select.js";
 import {
@@ -240,6 +242,16 @@ async function standingsRead(
   return { standings: got === null ? null : take(ctx, got, inputs), failure };
 }
 
+/** The pool page's one request (available players by ESPN's rest-of-season projection). */
+function poolPage(ctx: ToolContext, w: Week, limit: number, fresh: FreshnessArgs = {}) {
+  return ctx.services.platform.listPlayers(
+    leagueRef(ctx),
+    { status: "AVAILABLE", position: null, sort: "projection_ros", week: w, injured: null },
+    { limit, offset: 0 },
+    readOpts(ctx, fresh),
+  );
+}
+
 /** The pool page (available players by ESPN's rest-of-season projection), or none. */
 async function poolOf(
   ctx: ToolContext,
@@ -249,16 +261,7 @@ async function poolOf(
   limit = 50,
   refusal: RefusalSaid = "absorb",
 ): Promise<readonly PlatformPlayer[]> {
-  const got = await withinBudget(
-    () =>
-      ctx.services.platform.listPlayers(
-        leagueRef(ctx),
-        { status: "AVAILABLE", position: null, sort: "projection_ros", week: w, injured: null },
-        { limit, offset: 0 },
-        readOpts(ctx),
-      ),
-    warnings,
-  ).catch((e: unknown) => {
+  const got = await withinBudget(() => poolPage(ctx, w, limit), warnings).catch((e: unknown) => {
     if (refusal === "propagate" && sessionRefusalOf(e) !== null) throw e;
     if (!isOptionalReadFailure(e)) throw e;
     // never silent: the answer goes without the free-agent pool, so it is partial (plan 07 §2)
@@ -592,7 +595,9 @@ export const analyzeTradeTool = defineTool({
     const allWeeks = remainingWeeks(b.rules.playoffs, b.w);
     if (allWeeks.length === 0)
       throw new EffError("VALIDATION", { field: "offer", reason: "season_over" });
-    const rosters = await required(() => rostersOf(ctx, b.w, inputs, warnings, args, me));
+    const rosters = await required(() =>
+      rostersOf(ctx, b.w, inputs, warnings, args, me, integritySite(ctx, "analyze_trade")),
+    );
     const mine = rosters.find((r) => r.team.team_id === me);
     if (mine === undefined) throw new EffError("NOT_FOUND");
     // ESPN's ROS total read as E1 reads it (Stage C finding projection-ros-includes-week18)
@@ -725,7 +730,38 @@ export const analyzeTradeTool = defineTool({
       warnings.push(
         "risk preference is not modelled: Δ and its [p10, p90] interval are reported for you to weigh",
       );
-    const pool = await poolOf(ctx, b.w, inputs, warnings);
+    const poolFrom = inputs.length;
+    const poolRead = await poolOf(ctx, b.w, inputs, warnings);
+    // roadmap C7 Stage B: X1, the pool against the rosters — a rostered player the pool lists as a
+    // FREEAGENT would be counted below as a free add. EFF_INTEGRITY log/warn only: under `off` nothing
+    // runs and the page is used as read. The rosters were already used above (`used`: never re-read
+    // here); a stale pool is re-read under the reserve rule, and nothing upstream follows it (0)
+    const pool =
+      integrityModeOf(ctx) === "off"
+        ? poolRead
+        : (
+            await crossChecked(
+              ctx,
+              b.w,
+              rosters,
+              {
+                players: poolRead,
+                from: poolFrom,
+                to: inputs.length,
+                pages: 1,
+                reread: async (into) =>
+                  take(
+                    ctx,
+                    await poolPage(ctx, b.w, 50, { force_refresh: true }),
+                    into,
+                  ).items.filter((p) => p.status !== "ONTEAM"),
+              },
+              inputs,
+              { reserve: () => 0 },
+              args,
+              { rosters: "used" },
+            )
+          ).pool;
     // a seat the trade frees is filled as an instant, certain, free add: only a FREEAGENT is one.
     // A WAIVERS player needs a claim (a priority cost, a rival's competing claim, a run that may
     // not reach this week) — counted as a free add before, he made "give both my QBs for an RB" look
@@ -1244,7 +1280,16 @@ export const analyzeInjuryCascadeTool = defineTool({
     const myTeam = b.league.my_team?.team_id ?? null;
     const rostersRead = { refused: false };
     const rosters = await withinBudget(
-      () => rostersOf(ctx, b.w, inputs, warnings, args, myTeam),
+      () =>
+        rostersOf(
+          ctx,
+          b.w,
+          inputs,
+          warnings,
+          args,
+          myTeam,
+          integritySite(ctx, "analyze_injury_cascade"),
+        ),
       warnings,
     ).catch((e: unknown) => {
       if (!isOptionalReadFailure(e)) throw e;
@@ -1721,7 +1766,16 @@ export const analyzeEvidenceTool = defineTool({
       // not on it
       let rFailure: unknown = null;
       const rosters = await withinBudget(
-        () => rostersOf(ctx, b.w, inputs, warnings, args, isMine ? myTeam : null),
+        () =>
+          rostersOf(
+            ctx,
+            b.w,
+            inputs,
+            warnings,
+            args,
+            isMine ? myTeam : null,
+            integritySite(ctx, "analyze_evidence"),
+          ),
         warnings,
       ).catch((e: unknown) => {
         if (!isOptionalReadFailure(e)) throw e;
@@ -2244,7 +2298,16 @@ export const analyzeLeagueActivityTool = defineTool({
     );
     const myTeam = b.league.my_team?.team_id ?? null;
     const rosters = await withinBudget(
-      () => rostersOf(ctx, b.w, inputs, warnings, args, myTeam),
+      () =>
+        rostersOf(
+          ctx,
+          b.w,
+          inputs,
+          warnings,
+          args,
+          myTeam,
+          integritySite(ctx, "analyze_league_activity", args.include_rival_needs ? 1 : 0),
+        ),
       warnings,
     ).catch((e: unknown) => {
       if (sessionRefusalOf(e) !== null) return orRefused("rosters")(e);

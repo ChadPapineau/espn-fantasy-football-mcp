@@ -16,7 +16,20 @@
 // explicitly, and to `estimate`, tools/list, the server lists and every one of those results hash to
 // the golden. Under `estimate` this proves only that the flag is inert on the fixtures (no fixture
 // player is a questionable week ESPN projects at 0); the override itself is driven end to end by
-// tests/mcp/espn-zero-q.test.ts. Fixture mode only: no network, temp HOME.
+// tests/mcp/espn-zero-q.test.ts. Roadmap C7 Stage B adds `roster_calls` — every other tool that
+// reads the league's rosters (the 14 rostersOf call sites' tools and the live scoreboard), computed by
+// the helpers on a `git archive 3c1e296` tree, before C7 changed src/ — and the C7 property: with
+// EFF_INTEGRITY unset (the default), `off` and `log`, tools/list, the server lists, the matchup
+// calls, every E1-fed call and every roster call hash to the golden. Under `off` rostersOf never enters
+// the hook (by construction). Under `log` the hook makes four extra zero-request cache reads per call
+// (league, slots, standings, matchups) before the call's later reads and only logs: its identity rests
+// on those reads having no side effect on what the call serves, which these hashes check on every
+// held call (warm fixture caches; tests/mcp/integrity-log-neutral.test.ts checks a cold cache and a
+// rejected stored session). `warn` changes served output by design (a re-read, a partial line) and stays off by
+// default: it is not asserted here — a future fixture with a real hard fault would fail this golden
+// for the wrong reason — and is driven by tests/mcp/integrity-reread.test.ts, with the fixture guard
+// (tests/mcp/integrity-fixtures.test.ts) proving no fixture body carries a hard fault. Fixture mode
+// only: no network, temp HOME.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
@@ -24,8 +37,11 @@ import {
   PROJECTION_CALLS,
   buildOutputNeutral,
   hashAll,
+  matchupCallTexts,
   matchupDomainTexts,
   projectionCallTexts,
+  ROSTER_CALLS,
+  rosterCallTexts,
   serverLists,
   sha256,
   toolsList,
@@ -44,6 +60,8 @@ describe("the served surface is byte-identical to the frozen golden (R21-1)", ()
     expect(now.matchup_calls).toEqual(golden.matchup_calls);
     expect(now.matchup_domain).toEqual(golden.matchup_domain);
     expect(now.projection_calls).toEqual(golden.projection_calls);
+    expect(now.roster_calls).toEqual(golden.roster_calls);
+    expect(Object.keys(golden.roster_calls).sort()).toEqual(ROSTER_CALLS.map((m) => m.name).sort());
     // the golden covers what it claims: 18 core tools, 34 full, the matchup tool (a P1 tool) in full
     expect(Object.keys(golden.tools_list.core)).toHaveLength(18);
     expect(Object.keys(golden.tools_list.full)).toHaveLength(34);
@@ -95,6 +113,21 @@ describe("the served surface is byte-identical to the frozen golden (R21-1)", ()
       }
     }
   }, 600_000);
+
+  it("C7: EFF_INTEGRITY off and log leave tools/list, the lists and every roster-reading result as frozen", async () => {
+    for (const mode of ["off", "log"] as const) {
+      const env = { EFF_INTEGRITY: mode };
+      for (const t of ["core", "full"] as const) {
+        expect(await toolsList(t, env), `${mode} ${t}`).toEqual(golden.tools_list[t]);
+        expect(await serverLists(t, env), `${mode} ${t}`).toEqual(golden.server_lists[t]);
+      }
+      expect(hashAll(await matchupCallTexts(env)), mode).toEqual(golden.matchup_calls);
+      expect(hashAll(await projectionCallTexts("full", env)), mode).toEqual(
+        golden.projection_calls.full,
+      );
+      expect(hashAll(await rosterCallTexts(env)), mode).toEqual(golden.roster_calls);
+    }
+  }, 1_200_000);
 
   it("C35 opt-in on: every scenario minus opponent_lineup and its notes hashes to the golden", async () => {
     for (const schedule_known of [false, true]) {

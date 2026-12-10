@@ -114,6 +114,7 @@ import {
   matchupMultiplier,
   type DefensePosition,
 } from "./datasets-p1.js";
+import { integritySite } from "../integrity.js";
 import { rostersOf } from "./roster.js";
 import {
   code,
@@ -489,7 +490,16 @@ export const analyzeMatchupTool = defineTool({
       let projections: Map<number, TeamWeekProjection[]> | null = null;
       const rostersRead = { refused: false };
       const rosters = await withinBudget(
-        () => rostersOf(ctx, b.w, inputs, warnings, args, null),
+        () =>
+          rostersOf(
+            ctx,
+            b.w,
+            inputs,
+            warnings,
+            args,
+            null,
+            integritySite(ctx, "analyze_matchup_season"),
+          ),
         warnings,
       ).catch((e: unknown) => {
         if (!isOptionalReadFailure(e)) throw e;
@@ -604,7 +614,15 @@ export const analyzeMatchupTool = defineTool({
     // game states; the dataset, 0 requests once refreshed); mMatchup only when the box score cannot
     // name the opponent or the week is a later week of a multi-week period (the period's earlier
     // points); ESPN's live numbers, a cross-check, last.
-    const rosters = await rostersOf(ctx, b.w, inputs, warnings, args, team);
+    const rosters = await rostersOf(
+      ctx,
+      b.w,
+      inputs,
+      warnings,
+      args,
+      team,
+      integritySite(ctx, "analyze_matchup", args.mode === "live" ? 1 : 0),
+    );
     const mine = rosters.find((r) => r.team.team_id === team);
     if (mine === undefined) throw new EffError("NOT_FOUND");
     const actual = new Map<number, number | null>();
@@ -997,7 +1015,9 @@ export const analyzeReplacementTool = defineTool({
       args.horizon === "week" ? [b.w] : remainingWeeks(b.rules.playoffs, b.w).slice(0, 22);
     if (weeks.length === 0)
       throw new EffError("VALIDATION", { field: "week", reason: "season_over" });
-    const rosters = await required(() => rostersOf(ctx, b.w, inputs, warnings, args, null));
+    const rosters = await required(() =>
+      rostersOf(ctx, b.w, inputs, warnings, args, null, integritySite(ctx, "analyze_replacement")),
+    );
     const pool = await poolOf(ctx, b.w, inputs, warnings);
     // ESPN's ROS total read as E1 reads it (Stage C finding projection-ros-includes-week18)
     const ros = await rosReadingOf(
@@ -1248,7 +1268,9 @@ export const analyzeScheduleTool = defineTool({
         field: "weeks",
         reason: before.length > 0 && past.length === 0 ? "before_current_week" : "season_over",
       });
-    const rosters = await required(() => rostersOf(ctx, b.w, inputs, warnings, args, team));
+    const rosters = await required(() =>
+      rostersOf(ctx, b.w, inputs, warnings, args, team, integritySite(ctx, "analyze_schedule")),
+    );
     const mine = rosters.find((r) => r.team.team_id === team);
     if (mine === undefined) throw new EffError("NOT_FOUND");
     const schedule = await scheduleOrEmpty(ctx, b.league.ref.season, inputs, warnings, allowStale);
@@ -1534,7 +1556,9 @@ export const analyzeRosterTool = defineTool({
     const weeks = remainingWeeks(b.rules.playoffs, b.w);
     if (weeks.length === 0)
       throw new EffError("VALIDATION", { field: "week", reason: "season_over" });
-    const rosters = await required(() => rostersOf(ctx, b.w, inputs, warnings, args, team));
+    const rosters = await required(() =>
+      rostersOf(ctx, b.w, inputs, warnings, args, team, integritySite(ctx, "analyze_roster")),
+    );
     const mine = rosters.find((r) => r.team.team_id === team);
     if (mine === undefined) throw new EffError("NOT_FOUND");
     const schedule = await scheduleOrEmpty(ctx, b.league.ref.season, inputs, warnings, allowStale);

@@ -686,6 +686,7 @@ export function buildServices(args: BuildServicesArgs): Wiring {
     ...(deadlineOff ? { cpuDeadlineMs: null } : {}),
     weatherSource: config.weatherSource,
     espnZeroQ: config.espnZeroQ,
+    integrity: config.integrity,
     tuned: loadTunedOverrides(config.configDir, logger),
     writesRequested: config.writesRequested,
     writeGates: { allHold: false, firstFailing: gates.firstFailing ?? "module_not_built" },

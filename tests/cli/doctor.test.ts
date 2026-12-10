@@ -382,6 +382,7 @@ describe("runDoctor over a sandbox", () => {
       expect(byId(r.rows, id).status).toBe("skip");
     expect(r.rows.map((x) => x.n)).toEqual([
       0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+      26,
     ]);
   });
   it("a configured file store: #6 ok, #7 one read, #8 format ok; a loose 0644 session.json fails #6", async () => {

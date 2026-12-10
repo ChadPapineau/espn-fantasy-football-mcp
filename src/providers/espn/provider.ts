@@ -482,6 +482,8 @@ function countHeader(h: Readonly<Record<string, string>>, name: string): number 
 export class EspnProvider implements FantasyPlatform {
   readonly id = "espn" as const;
   private readonly deps: EspnProviderDeps;
+  /** The newest normalisation counts per view (normalizeCountsOf). */
+  private readonly lastCounts = new Map<EspnView, NormalizeCounts>();
   private readonly req: EspnRequester;
   private readonly host: string;
   /** Previous seasons fixture mode holds no settings recording for (settingsRead): the error, kept. */
@@ -698,8 +700,19 @@ export class EspnProvider implements FantasyPlatform {
   }
 
   private counted(view: EspnView, counts: NormalizeCounts): void {
+    this.lastCounts.set(view, { ...counts });
     if (counts.stat_entries_failed + counts.rows_dropped + counts.transactions_skipped > 0)
       this.deps.log?.warn("espn.normalize.dropped", { view, ...counts });
+  }
+
+  /**
+   * The drop counts of the newest normalisation of `view` in this process, or null before one
+   * (roadmap C7 S3: the snapshot job reads its mRoster read's right after it; a server's parallel
+   * calls would race, so no tool reads it).
+   */
+  normalizeCountsOf(view: EspnView): NormalizeCounts | null {
+    const c = this.lastCounts.get(view);
+    return c === undefined ? null : { ...c };
   }
 
   private provisional(season: number, week: number, latest: number | null): boolean {

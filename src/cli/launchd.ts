@@ -355,10 +355,10 @@ export function xmlEscape(s: string): string {
  * configuration): the non-secret server keys the jobs cannot read from config.json — every value
  * that came from the ENVIRONMENT, the same set `eff print-config` gives the server (ESPN_LEAGUE_ID,
  * ESPN_SEASON, ESPN_TEAM_ID, EFF_TOOLSET, EFF_SEEDING_MODE, EFF_WEATHER_SOURCE, EFF_ESPN_ZERO_Q,
- * EFF_PROBE_LEAGUE_ID, EFF_ESPN_READ_HOST — so an emergency read-host override or a team id set in
- * the shell reaches the jobs too) plus EFF_LOG_LEVEL — and EFF_CONFIG_DIR / EFF_CACHE_DIR only when
- * overridden. Never EFF_CREDENTIAL_STORE / EFF_CREDENTIAL_FILE (plan 03 §3), never a secret, never a
- * test-scope key.
+ * EFF_INTEGRITY, EFF_PROBE_LEAGUE_ID, EFF_ESPN_READ_HOST — so an emergency read-host override or a
+ * team id set in the shell reaches the jobs too) plus EFF_LOG_LEVEL — and EFF_CONFIG_DIR /
+ * EFF_CACHE_DIR only when overridden. Never EFF_CREDENTIAL_STORE / EFF_CREDENTIAL_FILE (plan 03 §3),
+ * never a secret, never a test-scope key.
  */
 export function jobEnv(config: LenientConfig): Record<string, string> {
   const env: Record<string, string> = { ...envSourcedServerKeys(config) };

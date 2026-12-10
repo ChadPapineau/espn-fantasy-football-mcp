@@ -101,6 +101,25 @@ output-neutral stage that can land under R21-1, and their output changes wait fo
   value read ESPN's 0. Stage 3 (the default flip, the structured `espn_zero` field, the tool-outputs
   row) waits for the batched round. The odds ratio stays unverified until the retrospective reads the
   `espn_zero` trace marker.
+- 2026-12-09: C7 Stages A and B landed on `build/roadmap-neutral`. Stage A: the pure checks
+  (`src/domain/league/integrity.ts`, S4/S5 in `src/domain/analytics/integrity-status.ts`), `eff integrity`
+  (store only, zero requests), the snapshot job's `espn.integrity.summary` log line and `eff doctor` row
+  26. Stage B: the hook behind `EFF_INTEGRITY` (`off` default, `log`, `warn`) with the reserve audit of
+  all 14 `rostersOf` call sites (`INTEGRITY_RESERVE_AUDIT`, held by `tests/mcp/integrity-sites.test.ts`).
+  The reserves are also measured per tool on a cold cache (`tests/mcp/integrity-reserve-measured.test.ts`;
+  waivers under full reserves the P(alive) mMatchup read too). X1 (pool against rosters) runs at waivers
+  and trade; the other pool readers wait for a later stage. The golden's new `roster_calls` and
+  everything else it holds are byte-identical under unset, `off` and `log` (and `log` on a cold cache
+  and a rejected session: `tests/mcp/integrity-log-neutral.test.ts`); `warn` is unit-tested. H3
+  (holder mismatch) is held at log until `log` mode measures its base rate. Not built: `eff integrity
+  --live` and `--calibrate-status`. Stage C (the served line by default and the tool-outputs
+  sentence) waits for the batched round. The design and its as-built deviations are in
+  `docs/evals/c7-integrity.md`. Next for the owner: run `EFF_INTEGRITY=log` for a few weeks to learn
+  the base rate per code.
+- 2026-12-09: C7 review fixes: X1's pool view is re-read even after the user's `force_refresh` (it
+  forced the rosters only) and a stale-cache pool re-read is said as the outage; the live
+  scoreboard says a fault under `warn` as not re-read (the budget), per design §3 step 4; the X1
+  fixture guard reads the `projection_ros` pages the tools read; an S4/S5 join test.
 
 **The Yahoo season-fresh port (R21-4; the companion reuse plan).** Batch P2, the off-season "season-fresh
 core", before the 2027 preseason: the game calendar and season model (preseason, regular, postseason and

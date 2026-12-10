@@ -53,6 +53,14 @@ export type WeatherSource = (typeof WEATHER_SOURCES)[number];
  */
 export const ESPN_ZERO_MODES = ["espn", "estimate"] as const;
 export type EspnZeroQMode = (typeof ESPN_ZERO_MODES)[number];
+/**
+ * The snapshot integrity hook (roadmap C7 Stage B; src/mcp/integrity.ts): `off` runs no check (the
+ * default, today's output); `log` checks every roster read and logs codes and counts only (output
+ * byte-identical, no request); `warn` also re-reads a body with a hard finding once, within the call
+ * site's reserve, and says a fault that persists (`partial`, one line) — it changes tool output.
+ */
+export const INTEGRITY_MODES = ["off", "log", "warn"] as const;
+export type IntegrityMode = (typeof INTEGRITY_MODES)[number];
 /** The credential store backends (plan 02 §2.2): one per install. */
 export const CREDENTIAL_STORE_KINDS = ["keychain", "file"] as const;
 export type CredentialStoreKind = (typeof CREDENTIAL_STORE_KINDS)[number];
@@ -292,6 +300,7 @@ export const CONFIG_KEYS = [
   "EFF_SEEDING_MODE",
   "EFF_WEATHER_SOURCE",
   "EFF_ESPN_ZERO_Q",
+  "EFF_INTEGRITY",
   "EFF_SETUP_PORT",
   "EFF_PROBE_LEAGUE_ID",
   "EFF_ESPN_READ_HOST",
@@ -354,6 +363,7 @@ export const CONFIG_KEY_SPECS: readonly ConfigKeySpec[] = Object.freeze([
   spec("EFF_SEEDING_MODE", "server", "Playoff seeding reading: espn_rule | points_only. Set by `eff setup --seeding`.", "espn_rule", { file: true }),
   spec("EFF_WEATHER_SOURCE", "server", "Weather source for outdoor games: open-meteo (non-commercial) | nws.", "open-meteo", { file: true }),
   spec("EFF_ESPN_ZERO_Q", "server", "When ESPN projects 0 for a player it lists questionable: espn (serve ESPN's 0) | estimate (his points if active × a discounted P(active)).", "espn", { file: true }),
+  spec("EFF_INTEGRITY", "server", "Roster integrity checks: off | log (codes and counts to the server log; output unchanged) | warn (one re-read of a faulty roster read, then a partial line; changes tool output).", "off", { file: true }),
   spec("EFF_SETUP_PORT", "server", "Exact port for `eff setup --page` (no fallback when set). Unset: 8790, then 8790-8799.", null, { file: true }),
   spec("EFF_PROBE_LEAGUE_ID", "server", "A public ESPN league id for the keyless drift probe. Local only; never commit a real value.", null, { file: true }),
   spec("EFF_ESPN_READ_HOST", "server", "Emergency read-host override; must match ^[a-z0-9-]+\\.fantasy\\.espn\\.com$ and is never the write host.", ESPN_READ_HOST_DEFAULT, { file: true }),
@@ -561,6 +571,8 @@ export interface Config {
   readonly weatherSource: WeatherSource;
   /** EFF_ESPN_ZERO_Q (roadmap C12): E1's reading of ESPN's 0 for a questionable player. */
   readonly espnZeroQ: EspnZeroQMode;
+  /** EFF_INTEGRITY (roadmap C7 Stage B): the roster integrity hook's mode. */
+  readonly integrity: IntegrityMode;
   readonly setupPort: number | null;
   readonly espnReadHost: string;
   /** The Env registration gate's raw value (EFF_ENABLE_WRITES === "true"). Reported, never honoured. */
@@ -819,6 +831,7 @@ export function loadConfig(
   const seedingMode = oneOf("EFF_SEEDING_MODE", SEEDING_MODES, "espn_rule");
   const weatherSource = oneOf("EFF_WEATHER_SOURCE", WEATHER_SOURCES, "open-meteo");
   const espnZeroQ = oneOf("EFF_ESPN_ZERO_Q", ESPN_ZERO_MODES, "espn");
+  const integrity = oneOf("EFF_INTEGRITY", INTEGRITY_MODES, "off");
   const setupPort = intIn("EFF_SETUP_PORT", 1024, 65535);
 
   const hostRaw = pick("EFF_ESPN_READ_HOST");
@@ -930,6 +943,7 @@ export function loadConfig(
     seedingConfirmedAt,
     weatherSource,
     espnZeroQ,
+    integrity,
     setupPort,
     espnReadHost,
     writesRequested,

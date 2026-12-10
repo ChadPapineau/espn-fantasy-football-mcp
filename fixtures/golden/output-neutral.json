@@ -1,5 +1,5 @@
 {
-  "$comment": "Changelog §R21, R21-1: sha256 of the served bytes an output-neutral src/ change must keep — tools/list per tool (core, full), the prompts, resources and resource-template lists and every listed resource's contents (core, full), espn_analyze_matchup whole fixture results (every content block, structuredContent and isError; as_of, fetched_at and request_id masked), E3 pre/live domain outcomes and (roadmap C12) the E1-fed tool results with the nflverse fixtures published — espn_project_players and espn_analyze_lineup (core, full); espn_analyze_matchup, espn_analyze_roster, espn_analyze_schedule and espn_analyze_waivers with value_source ensemble (full); and espn_get_roster (core, full) as a control E1 does not feed — with the datasets' age_s also masked. The C12 digests were computed by these helpers on a git-archive tree of 6280aae (before C12 changed src/). Written by tests/golden/freeze-output-neutral.ts from the committed code; compared by tests/golden/output-neutral.test.ts. Re-freeze only with a change that is meant to alter the served output (it re-opens Lane 2).",
+  "$comment": "Changelog §R21, R21-1: sha256 of the served bytes an output-neutral src/ change must keep — tools/list per tool (core, full), the prompts, resources and resource-template lists and every listed resource's contents (core, full), espn_analyze_matchup whole fixture results (every content block, structuredContent and isError; as_of, fetched_at and request_id masked), E3 pre/live domain outcomes and (roadmap C12) the E1-fed tool results with the nflverse fixtures published — espn_project_players and espn_analyze_lineup (core, full); espn_analyze_matchup, espn_analyze_roster, espn_analyze_schedule and espn_analyze_waivers with value_source ensemble (full); and espn_get_roster (core, full) as a control E1 does not feed — with the datasets' age_s also masked. The C12 digests were computed by these helpers on a git-archive tree of 6280aae (before C12 changed src/). Roadmap C7 Stage B adds roster_calls: every other tool that reads the league's rosters (espn_get_roster all and team, espn_analyze_waivers default and by position, espn_analyze_trade, espn_analyze_injury_cascade, espn_analyze_evidence, espn_analyze_league_activity, espn_analyze_matchup season, espn_analyze_replacement, espn_get_player_outlook, espn_get_live_scoreboard, espn_get_injuries, espn_get_player_usage) under full on fx-10h with the datasets seeded, age_s and E11's clock-derived data.window (by path) masked; computed by these helpers on a git-archive tree of 3c1e296 (before C7 changed src/). Written by tests/golden/freeze-output-neutral.ts from the committed code; compared by tests/golden/output-neutral.test.ts. Re-freeze only with a change that is meant to alter the served output (it re-opens Lane 2).",
   "tools_list": {
     "core": {
       "espn_get_league": "sha256:6783d7936db2622eb3b583c6477bcd65f80aaf2c1f213e16489e3a458bb9142c",
@@ -128,5 +128,21 @@
       "P1 schedule fx-10h questionable-late weeks 5-7": "sha256:870b6609065c171648f760d56506c8c90b0357af0aef6af06c487c736be2ec36",
       "E9 waivers ensemble fx-10h questionable-late": "sha256:ba8d5724e9ff5f9b48153b5ec8f5e27e0e187eca47567ee6724f4c29c55c6cb3"
     }
+  },
+  "roster_calls": {
+    "B1 roster all": "sha256:c7792c8c85c8544d6ab777b9bde96d2029ff5af92f0b99cc05f4c509a51705a3",
+    "B1 roster team 3": "sha256:72652a831af8716afd190ce8bd1a616550549ce4c9af1be4e770a4fb00f9b6c0",
+    "E5 waivers default": "sha256:c2a381c28970190757795eda4502b326123a5062c4f3d715ec08eb165a8c6df0",
+    "E5 waivers RB WR": "sha256:71481eba1005f10b7b775cad162c0b35721aff6e8912d95050f025cac5b58b66",
+    "E6 trade offer": "sha256:70e53faff772fcce57ef868ee8d08cfed1b792d2e943db80cd3be01bee6d828a",
+    "E7 injury cascade": "sha256:64dd3c852ba3b50ee1db091975f19432f91dc42688234b8043aceb2c909f0461",
+    "E10 evidence": "sha256:37795d7e6ad834dbc6237f0a4cbeb8750bcb2c15cdc2f462ffb0c93214f47290",
+    "E11 league activity": "sha256:050fa3fb234a212b7fb2edb6ba7e5026909560096af516bed6ac2d24c5bc779b",
+    "E3 season": "sha256:d9dfb2477f365d8fef8bae8b7cd8378a3b44983a7e90034d8ebdea33d299a28e",
+    "E4 replacement ros": "sha256:3d27a98e9aba622a862596d0d4aff64623178dfe85e4a9eaaceea7e381f08188",
+    "C4 outlook team": "sha256:f758fe18232c0f9de6eca4abd3f133674ba65fc98a6f7ddd220552289b0ab142",
+    "A4 live scoreboard": "sha256:947acd86b82817aaad2239c3cf0dc505d861f7ba517fc066de9a572de86387f9",
+    "D2 injuries my roster": "sha256:2206b63a7bd36ebb0f47025b9a8d20584067f61298f4156f7cf610660e4d8709",
+    "D1 player usage team 2": "sha256:7f5ff31226602532884283911f7e91a00f956f37a1167ae0e5ac4d5ee6ef6e81"
   }
 }

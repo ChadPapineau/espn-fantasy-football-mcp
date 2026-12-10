@@ -128,6 +128,8 @@ import {
   type StoreOpenReason,
 } from "./store-access.js";
 import { CACHE_DIRS } from "./uninstall.js";
+import { checkSnapshotSet, newestSnapshotSet, previousSnapshotTeams } from "./integrity.js";
+import { actionableOf } from "../domain/league/integrity.js";
 import { createServer } from "node:net";
 
 export { exitCodeFor, type DoctorRow, type RowStatus } from "./doctor-rows.js";
@@ -2680,6 +2682,57 @@ export function defaultClientLog(home: string): string {
   return path.join(home, "Library", "Logs", "Claude", `mcp-server-${SERVER_NAME}.log`);
 }
 
+/**
+ * Row 26: the newest stored roster-snapshot set's integrity (roadmap C7 Stage A; src/cli/integrity.ts),
+ * zero requests: codes and counts only. `warn` on an actionable hard finding (H3 is held and counted
+ * only) — ESPN's data, which the install cannot fix; `skip` without a store or a snapshot.
+ */
+export function checkSnapshotIntegrity(
+  store: Store | null,
+  config: Pick<LenientConfig, "leagueId" | "season"> | null,
+): DoctorRow {
+  const title = "Snapshot integrity";
+  if (store === null || config === null)
+    return row(26, "snapshot_integrity", title, "skip", "store not open");
+  try {
+    const set = newestSnapshotSet(store.repos.rosterSnapshots);
+    if (set === null)
+      return row(26, "snapshot_integrity", title, "skip", "no roster snapshot stored yet");
+    const settings =
+      config.leagueId === null
+        ? null
+        : store.repos.leagueSettings.latest(config.leagueId, config.season);
+    // no league size (the stored settings hold none): the previous run's team set stands in
+    const r = checkSnapshotSet(set, {
+      slots: settings?.slots ?? null,
+      settingsFetchedAt: settings?.fetched_at ?? null,
+      otherTeamSets: {
+        previous_snapshot: previousSnapshotTeams(store.repos.rosterSnapshots, set),
+      },
+    });
+    const act = actionableOf(r.report);
+    const where = `week ${String(r.week)} snapshot taken ${r.taken_at}`;
+    if (act.length === 0)
+      return row(26, "snapshot_integrity", title, "ok", `${where}: no hard finding`);
+    return row(
+      26,
+      "snapshot_integrity",
+      title,
+      "warn",
+      `${where}: ${act.map((f) => `${f.code} x${String(f.count)}`).join(", ")}`,
+      "`eff integrity` lists the codes and player ids; a fault that the next nightly snapshot repeats is in ESPN's data, not this install",
+    );
+  } catch (e) {
+    return row(
+      26,
+      "snapshot_integrity",
+      title,
+      "skip",
+      `could not read the snapshots: ${errorText(e)}`,
+    );
+  }
+}
+
 const LOG_BAD_RE = /error|exception|fail|EACCES|ENOENT|not found|exited|disconnect/i;
 
 /** Row 25: the client's MCP-log tail for this server, redacted (registered values + patterns). */
@@ -3082,6 +3135,7 @@ export async function runDoctor(io: CliIo, opts: DoctorOptions): Promise<DoctorR
     rows.push(...checkHealthChecks(store));
     rows.push(checkStaleBuild(io.packageRoot, plugin));
     rows.push(checkClientLog(opts.clientLog ?? defaultClientLog(io.home), secrets));
+    rows.push(checkSnapshotIntegrity(store, config));
   } finally {
     if (ex.kind === "open") ex.store.close();
   }
