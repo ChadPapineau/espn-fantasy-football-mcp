@@ -27,7 +27,7 @@
 #
 # How: a private index (GIT_INDEX_FILE) is built from HEAD, the paths are added to it, `git
 # commit-tree` + a compare-and-swap `update-ref` move the branch, and the shared index is realigned
-# for those paths only. A repo-local mkdir lock serialises commits. Then the branch is pushed.
+# for those paths only. A mkdir lock in the worktree's git dir serialises commits. Then the branch is pushed.
 set -euo pipefail
 ROOT=$(git rev-parse --show-toplevel); cd "$ROOT"
 (( $# >= 2 )) || { print -u2 "usage: commit-paths.sh \"<message>\" <path>..."; exit 1; }
@@ -69,7 +69,8 @@ for r in "${rel[@]}"; do
   fi
 done
 
-LOCK="$ROOT/.git/commit-paths.lock"
+# the per-worktree git dir: in a linked worktree `.git` is a file, so "$ROOT/.git/…" could never be made
+LOCK="$(git rev-parse --absolute-git-dir)/commit-paths.lock"
 waited=0
 until mkdir "$LOCK" 2>/dev/null; do
   owner=$(cat "$LOCK/pid" 2>/dev/null || true)

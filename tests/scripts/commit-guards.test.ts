@@ -427,6 +427,40 @@ describe.skipIf(!HAS_ZSH)("scripts/dev/commit-paths.sh (macOS dev tool; zsh)", (
     expect(originLog(bare)).toBe("docs: notes\n\nbody line\n\n");
   });
 
+  it("commits and pushes from a linked worktree, where `.git` is a file (its lock lives in the worktree's git dir)", () => {
+    const repo = makeRepo();
+    const bare = withOrigin(repo);
+    const wt = path.join(path.dirname(repo.dir), "wt");
+    const add = repo.git(["worktree", "add", "-q", "-b", "build/wt", wt]);
+    expect(add.status, add.out).toBe(0);
+    expect(repo.git(["push", "-q", "origin", "build/wt"]).status).toBe(0);
+    writeFileSync(path.join(wt, "wt-notes.txt"), "nothing secret\n");
+    const r = spawnSync(
+      "zsh",
+      [path.join(wt, "scripts/dev/commit-paths.sh"), "docs: from a worktree", "wt-notes.txt"],
+      {
+        cwd: wt,
+        encoding: "utf8",
+        env: isolatedEnv(repo.home, { TMPDIR: path.dirname(repo.dir) }),
+        timeout: 120_000,
+      },
+    );
+    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
+    const files = spawnSync(
+      "git",
+      ["--git-dir", bare, "ls-tree", "-r", "--name-only", "build/wt"],
+      {
+        encoding: "utf8",
+      },
+    ).stdout;
+    expect(files).toContain("wt-notes.txt");
+    // the lock is released and never left in the shared repo's .git
+    expect(existsSync(path.join(repo.dir, ".git", "commit-paths.lock"))).toBe(false);
+    expect(existsSync(path.join(repo.dir, ".git", "worktrees", "wt", "commit-paths.lock"))).toBe(
+      false,
+    );
+  });
+
   it("refuses main", () => {
     const repo = makeRepo();
     repo.git(["checkout", "-q", "-b", "main"]);
