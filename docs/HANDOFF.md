@@ -196,6 +196,15 @@ output-neutral stage that can land under R21-1, and their output changes wait fo
   off by default): landed C35 S1/1b, C12 S1/S2, C7 A/B, C17 A/B, C25 S1 (part)/S2/2b. Deferred to the
   batched Lane 2 round: C35 S2, C12 S3, C7 C, C17 C (and D), C25 S3/S4 (and the rest of S1). No new
   ruling in `docs/plan/changelog.md` is needed.
+- 2026-12-10: **on `main` at `fe4a73f`** (fast-forward from `7899a4e`, CI green on that sha). The branch
+  merged `main` first (`b1029be`, a merge commit, no rebase): R21-6 (the waiver next-run inference)
+  changes `espn_analyze_waivers`, so `output-neutral.json` and `fx-10h-variants.json` were re-frozen by
+  their freeze scripts on a tree with main's `src/` plus the roadmap's new, unreferenced modules (only the
+  waiver digests moved; the merged code reproduces both files byte for byte). With the goldens the unit +
+  coverage suite outgrew the 45-min test job, so CI now runs it in three shards (`test-shard`, blob
+  reports, no thresholds) and the `test` job merges them and gates the whole (`fe4a73f`; about 20 min
+  end to end). Also: `commit-paths.sh` now works from a linked worktree (`1250c1c`), and the C7
+  log-neutrality test masks `age_s` (`3ae5afa`). Next: the Yahoo port P1, then the batched Lane 2 round.
 
 **The Yahoo season-fresh port (R21-4; the companion reuse plan).** Batch P2, the off-season "season-fresh
 core", before the 2027 preseason: the game calendar and season model (preseason, regular, postseason and
