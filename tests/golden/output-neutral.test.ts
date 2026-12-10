@@ -44,29 +44,18 @@
 // `auto`, tools/list, the lists, the matchup calls, every E1-fed call and every roster call hash to
 // the golden (fx-10h counts one result per game, so `auto` stays off there; every fx-10h variant is
 // tests/mcp/median-game-neutral.test.ts, the cache at two clock times tests/mcp/season-cache.test.ts
-// and season-cache-unit.test.ts). Fixture mode only: no network, temp HOME.
+// and season-cache-unit.test.ts). The C12, C17, C7 and C25 properties live in output-neutral-c12-c17,
+// -c7 and -c25.test.ts (split for the CI coverage shards). Fixture mode only: no network, temp HOME.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { validateProposalSet } from "../../src/domain/reclog/tune.js";
-import type { ParameterProposalSet } from "../../src/domain/reclog/types.js";
-import type { TunedOverrides } from "../../src/mcp/services.js";
 import {
-  AGE_KEYS,
   OUTPUT_NEUTRAL_PATH,
   PROJECTION_CALLS,
   buildOutputNeutral,
-  hashAll,
-  matchupCallTexts,
   matchupDomainTexts,
-  projectionCallTexts,
   RETRO_CALLS,
   ROSTER_CALLS,
-  ROSTER_MASK,
-  retroCallTexts,
-  rosterCallTexts,
-  serverLists,
   sha256,
-  toolsList,
   type OutputNeutralGolden,
 } from "./output-neutral.js";
 
@@ -136,95 +125,6 @@ describe("the served surface is byte-identical to the frozen golden (R21-1)", ()
         PROJECTION_CALLS.some((m) => m.tool === tool && m.toolsets.includes("full")),
         tool,
       ).toBe(true);
-  }, 900_000);
-
-  it("C12: EFF_ESPN_ZERO_Q=espn and =estimate leave tools/list, the lists and every E1-fed result as frozen", async () => {
-    for (const mode of ["espn", "estimate"] as const) {
-      const env = { EFF_ESPN_ZERO_Q: mode };
-      for (const t of ["core", "full"] as const) {
-        expect(await toolsList(t, env), `${mode} ${t}`).toEqual(golden.tools_list[t]);
-        expect(await serverLists(t, env), `${mode} ${t}`).toEqual(golden.server_lists[t]);
-        expect(hashAll(await projectionCallTexts(t, env)), `${mode} ${t}`).toEqual(
-          golden.projection_calls[t],
-        );
-      }
-    }
-  }, 600_000);
-
-  it("C7: EFF_INTEGRITY off and log leave tools/list, the lists and every roster-reading result as frozen", async () => {
-    for (const mode of ["off", "log"] as const) {
-      const env = { EFF_INTEGRITY: mode };
-      for (const t of ["core", "full"] as const) {
-        expect(await toolsList(t, env), `${mode} ${t}`).toEqual(golden.tools_list[t]);
-        expect(await serverLists(t, env), `${mode} ${t}`).toEqual(golden.server_lists[t]);
-      }
-      expect(hashAll(await matchupCallTexts(env)), mode).toEqual(golden.matchup_calls);
-      expect(hashAll(await projectionCallTexts("full", env)), mode).toEqual(
-        golden.projection_calls.full,
-      );
-      expect(hashAll(await rosterCallTexts(env)), mode).toEqual(golden.roster_calls);
-    }
-  }, 1_200_000);
-
-  it("C25: EFF_MEDIAN_GAME off and auto leave tools/list, the lists and every season-reading result as frozen", async () => {
-    // fx-10h's standings count one result per game, so `auto` leaves the median game off there; the
-    // season cache (on by default) runs in every held call. The held calls that read the season
-    // simulator: the matchup calls' fixture league, E3/E9/the roster analysis/the schedule among the
-    // E1-fed calls, and E3 season, E5 waivers (P(alive)) and E6 trade among the roster calls
-    for (const mode of ["off", "auto"] as const) {
-      const env = { EFF_MEDIAN_GAME: mode };
-      for (const t of ["core", "full"] as const) {
-        expect(await toolsList(t, env), `${mode} ${t}`).toEqual(golden.tools_list[t]);
-        expect(await serverLists(t, env), `${mode} ${t}`).toEqual(golden.server_lists[t]);
-      }
-      expect(hashAll(await matchupCallTexts(env)), mode).toEqual(golden.matchup_calls);
-      for (const t of ["core", "full"] as const)
-        expect(hashAll(await projectionCallTexts(t, env)), `${mode} ${t}`).toEqual(
-          golden.projection_calls[t],
-        );
-      expect(hashAll(await rosterCallTexts(env)), mode).toEqual(golden.roster_calls);
-    }
-  }, 1_800_000);
-
-  it("C17: the retrospective stores the position-CV evidence and proposals; what it serves is as frozen", async () => {
-    const stored: Record<string, ParameterProposalSet | null> = {};
-    const texts = await retroCallTexts({}, (name, world) => {
-      const raw = world.store.repos.parameterProposals.latest("0", 2026);
-      stored[name] = raw === null ? null : validateProposalSet(raw);
-    });
-    expect(hashAll(texts)).toEqual(golden.retro_calls);
-    for (const m of RETRO_CALLS) {
-      const set = stored[m.name];
-      // the fit ran: the block and its own hash are stored, and position_cv was proposed (no other
-      // parameter had evidence, so the set carries only position_cv proposals)
-      expect(set?.dispersion, m.name).toBeDefined();
-      expect(set?.dispersion_sha256, m.name).toMatch(/^[0-9a-f]{64}$/);
-      expect(set?.proposals.length, m.name).toBeGreaterThan(0);
-      expect(
-        set?.proposals.every((p) => p.fit === "position_cv"),
-        m.name,
-      ).toBe(true);
-      // ... and none of it reached the served result
-      const body = JSON.parse(texts[m.name] ?? "{}") as { structuredContent: unknown };
-      // (`position_cv` alone is a served Dist basis; the parameter names carry a dot)
-      expect(JSON.stringify(body), m.name).not.toMatch(/position_cv\.|dispersion/);
-      const data = (body.structuredContent as { data: { parameter_changes_proposed: unknown } })
-        .data;
-      expect(data.parameter_changes_proposed, m.name).toEqual([]);
-    }
-  }, 600_000);
-
-  it("C17: a tuned document with no position_cv that v1/v2 do not read serves the untuned golden", async () => {
-    // on the 75606ac tree this document served the untuned digests exactly (checked when tuned_calls
-    // was frozen); with the CV overrides threaded it still does — E1-fed calls and roster calls
-    const doc: TunedOverrides = {
-      values: { "shrink_k.yards_per_target": 50 },
-      updated_at: "2026-10-01T00:00:00.000Z",
-    };
-    expect(hashAll(await projectionCallTexts("full", {}, AGE_KEYS, doc))).toEqual(
-      golden.projection_calls.full,
-    );
-    expect(hashAll(await rosterCallTexts({}, ROSTER_MASK, doc))).toEqual(golden.roster_calls);
   }, 900_000);
 
   it("C35 opt-in on: every scenario minus opponent_lineup and its notes hashes to the golden", async () => {

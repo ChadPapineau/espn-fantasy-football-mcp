@@ -33,6 +33,8 @@
     "format:check": "prettier --check .",
     "test": "vitest run --project unit",
     "test:coverage": "vitest run --project unit --coverage",
+    "test:coverage:shard": "EFF_COVERAGE_SHARD=1 vitest run --project unit --coverage --reporter=default --reporter=blob",
+    "test:coverage:merge": "vitest run --merge-reports --coverage",
     "test:process": "vitest run --project process --passWithNoTests",
     "test:e2e": "vitest run --project process tests/e2e",
     "smoke": "node tests/smoke/run-smoke.mjs",

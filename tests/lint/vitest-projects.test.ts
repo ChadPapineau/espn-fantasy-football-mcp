@@ -6,6 +6,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import config, {
   PROCESS_TESTS,
+  coverageThresholds,
   UNIT_MAX_WORKERS,
   UNIT_TEST_TIMEOUT_MS,
 } from "../../vitest.config.js";
@@ -99,14 +100,21 @@ describe("coverage gate (plan 05 §7)", () => {
     perFile100: string[];
     exclude: string[];
   };
-  const thresholds = (config.test?.coverage as { thresholds?: Record<string, unknown> } | undefined)
-    ?.thresholds;
+  // the gate as a full run sees it, whatever this run's own environment (a CI shard sets
+  // EFF_COVERAGE_SHARD=1 and checks no threshold; its merge does)
+  const thresholds = coverageThresholds({}) as Record<string, unknown> | undefined;
 
   it("vitest's thresholds are the gate file's: global 90/85/90/90 and every 100 % module", () => {
     expect(gate.global).toEqual({ lines: 90, branches: 85, functions: 90, statements: 90 });
     for (const [k, v] of Object.entries(gate.global)) expect(thresholds?.[k], k).toBe(v);
     for (const g of gate.perFile100)
       expect(thresholds?.[g], g).toEqual({ lines: 100, branches: 100 });
+  });
+
+  it("a CI shard checks no threshold; any other value of EFF_COVERAGE_SHARD keeps the gate", () => {
+    expect(coverageThresholds({ EFF_COVERAGE_SHARD: "1" })).toBeUndefined();
+    expect(coverageThresholds({ EFF_COVERAGE_SHARD: "0" })).toEqual(coverageThresholds({}));
+    expect(coverageThresholds({ EFF_COVERAGE_SHARD: "true" })).toEqual(coverageThresholds({}));
   });
 
   it("names every plan 05 §7 module (globs bind as each file lands)", () => {

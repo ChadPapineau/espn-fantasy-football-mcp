@@ -26,6 +26,7 @@ node_modules/
 /lib/
 *.tsbuildinfo
 /coverage/
+/.vitest/
 /.nyc_output/
 /.turbo/
 /.cache/

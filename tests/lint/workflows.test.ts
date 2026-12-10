@@ -260,6 +260,7 @@ describe("ci.yml (plan 04 §4.1)", () => {
       expect.arrayContaining([
         "lint",
         "typecheck",
+        "test-shard",
         "test",
         "supply-chain",
         "pack",
@@ -303,7 +304,8 @@ describe("ci.yml (plan 04 §4.1)", () => {
   it.each([
     ["lint", ["npm run lint", "npm run format:check"]],
     ["typecheck", ["npm run typecheck"]],
-    ["test", ["npm run test:coverage", "npm run check:coverage"]],
+    ["test-shard", ["npm run test:coverage:shard"]],
+    ["test", ["npm run test:coverage:merge", "npm run check:coverage"]],
     [
       "supply-chain",
       [
@@ -322,6 +324,37 @@ describe("ci.yml (plan 04 §4.1)", () => {
       expect(block, c).toContain(c);
       expect(block.indexOf("npm ci"), c).toBeLessThan(block.indexOf(c));
     }
+  });
+
+  it("test merges three coverage shards and gates the whole: no shard checks a threshold, the merge does", () => {
+    const shard = job("test-shard");
+    expect(shard).toMatch(/^ {8}shard: \[1, 2, 3\]$/m);
+    expect(shard).toContain('run: npm run test:coverage:shard -- --shard="$SHARD/3"');
+    expect(shard).toContain("SHARD: ${{ matrix.shard }}");
+    expect(shard).toContain("path: .vitest/blob/");
+    expect(shard).toContain("include-hidden-files: true");
+    expect(shard).toContain("if-no-files-found: error");
+    const t = job("test");
+    expect(t).toMatch(/^ {4}needs: test-shard$/m);
+    expect(t).toContain("pattern: blob-*");
+    expect(t).toContain("path: .vitest/blob/");
+    expect(t).toContain("-eq 3");
+    expect(t.indexOf("npm run test:coverage:merge")).toBeLessThan(
+      t.indexOf("npm run check:coverage"),
+    );
+    const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    expect(pkg.scripts["test:coverage:shard"]).toMatch(
+      /^EFF_COVERAGE_SHARD=1 vitest run --project unit --coverage /,
+    );
+    expect(pkg.scripts["test:coverage:shard"]).toContain("--reporter=blob");
+    expect(pkg.scripts["test:coverage:merge"]).toBe("vitest run --merge-reports --coverage");
+    // the local gate's single run never sets the shard flag, so its thresholds always apply
+    expect(pkg.scripts["test:coverage"]).toBe("vitest run --project unit --coverage");
+    const cfg = readFileSync(path.join(ROOT, "vitest.config.ts"), "utf8");
+    expect(cfg).toContain("const thresholds = coverageThresholds(process.env);");
+    expect(cfg).toContain("...(thresholds === undefined ? {} : { thresholds }),");
   });
 
   it("pack rehearses release.yml's tarball on every push: the plain scan first, then the lock, the --release scan, npm pack and the README's install", () => {
