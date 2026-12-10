@@ -137,7 +137,8 @@ import { selectPlayers } from "./select.js";
 import { analyzeWaiversP1 } from "../../domain/analytics/phase2.js";
 import { inTurns, turnIfSpent } from "../../domain/analytics/cooperative.js";
 import { waiverP1ExtrasSteps } from "./market-p1.js";
-import { playoffAliveOf, projectMany } from "./p1-common.js";
+import { playoffAliveOf, projectMany, seasonInputs, withMedianNotes } from "./p1-common.js";
+import { cachedSeason, seasonCacheKey } from "../seasonCache.js";
 import {
   fitPremiumFromHistory,
   seasonFeedFromTransactions,
@@ -289,8 +290,9 @@ export function cpuDeadlineOf(ctx: ToolContext): number | null {
  * Carries an inner sampler's outcome into the calling tool (plan 07 E1 [A-7]; the envelope rule of
  * plan 01 §4.2): its warnings — the "partial: k of n paths before the CPU deadline" line included —
  * join the call's (each once), and its `partial` is returned for the caller's own flag, so a number
- * built from fewer paths is never reported as complete. No cache holds a season simulation: the
- * per-call memo keeps only the league reads (plan 07 E1: a `partial` result is never cached).
+ * built from fewer paths is never reported as complete. The per-call memo keeps only the league
+ * reads; the season cache (seasonCache.ts, roadmap C25) keeps complete simulations only (plan 07 E1:
+ * a `partial` result is never cached).
  */
 export function carryOutcome(
   out: { readonly partial: boolean; readonly warnings: readonly string[] } | null,
@@ -1093,20 +1095,13 @@ export async function seasonContext(
   readingMode: "espn_rule" | "points_only",
   warnings: string[],
 ): Promise<LineupSeasonContext | null> {
-  const regular = rules.playoffs.regular_season_matchups;
-  const derived = standingsFromMatchups(matchups, regular, rules.playoffs.matchup_periods);
-  const teams: SeasonTeam[] =
-    standings === null
-      ? derived.teams
-      : standings.teams.map((t) => ({
-          team_id: t.team_id,
-          division_id: t.division_id,
-          wins: t.wins,
-          losses: t.losses,
-          ties: t.ties,
-          points_for: t.points_for,
-          points_against: t.points_against,
-        }));
+  // the same inputs as runSeason (roadmap C25: the median game under EFF_MEDIAN_GAME on / auto)
+  const {
+    teams,
+    played,
+    remaining,
+    median_state: median,
+  } = seasonInputs(matchups, standings, rules, ctx.options.medianGame ?? "off");
   const remainingWeeksN = regularSeasonWeeks(rules.playoffs).filter((x) => x >= w).length;
   const pfCtx = pfContextOf(teams, me, rules.playoffs.team_count ?? 4);
   if (readingMode === "points_only")
@@ -1114,10 +1109,10 @@ export async function seasonContext(
   const teamCount = rules.playoffs.team_count;
   if (teamCount === null || teams.length < 2 || !teams.some((t) => t.team_id === me)) return null;
   try {
-    const sim = await simulateSeason({
+    const req = {
       teams,
-      played: derived.played,
-      remaining: derived.remaining,
+      played,
+      remaining,
       me,
       playoff: {
         team_count: Math.min(teamCount, teams.length),
@@ -1128,11 +1123,24 @@ export async function seasonContext(
       seeding_mode: "espn_rule",
       seeding_config: { mode: "espn_rule", confirmed_at: ctx.services.seedingConfirmedAt },
       n_sims: BOUNDS.nSims.default,
+      ...(median?.enabled === true ? { median: { enabled: true } } : {}),
       clock: ctx.services.clock,
       pacer: ctx.pacer,
       rng: seededRng(seed),
       deadline_ms: cpuDeadlineOf(ctx),
-    });
+    } as const;
+    // roadmap C25 Stage 2: an identical run is shared (seasonCache.ts; byte-identical)
+    const sim = withMedianNotes(
+      await cachedSeason(
+        ctx.services,
+        seasonCacheKey("plain", seed, req),
+        { clock: ctx.services.clock },
+        () => simulateSeason(req),
+        ctx.options.seasonCache !== false,
+        ctx.pacer,
+      ),
+      median,
+    );
     // a deadline-stopped run's exchange rate comes from fewer paths: say so (warning + partial)
     carryOutcome(sim, warnings);
     const reading = sim.data.readings[0];

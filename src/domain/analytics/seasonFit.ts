@@ -9,7 +9,9 @@
 // start is the same formula with the league mean as the prior, so the two share their evidence term
 // and differ only where the rosters do. A team without projections keeps
 // the simulator's cold start (named in the assumptions). The simulation itself is seeding.ts
-// (Phase 1a domain code, cooperative under the CPU deadline). Pure. New here.
+// (Phase 1a domain code, cooperative under the CPU deadline). Roadmap C25 Stage 1: a team's
+// `games_played` (when set) is the n of the update; the simulator's `median` request field
+// passes through `FittedSeasonRequest` unchanged. Pure. New here.
 import type { RosterSlots, Week } from "../league/types.js";
 import { SEEDING } from "./constants.js";
 import { ensure } from "./errors.js";
@@ -72,10 +74,11 @@ export function projectionModel(
  * posterior sd of μ that weight implies, σ/√(n + SEEDING.shrinkGames) (coldStartMeanSd).
  */
 export function fittedWeekly(
-  team: Pick<SeasonTeam, "wins" | "losses" | "ties" | "points_for">,
+  team: Pick<SeasonTeam, "wins" | "losses" | "ties" | "points_for" | "games_played">,
   prior: { readonly mu: number; readonly sigma: number },
 ): { readonly mu: number; readonly sigma: number; readonly mean_sd: number } {
-  const n = team.wins + team.losses + team.ties;
+  // roadmap C25: the decided games when given (a median league's standings count two per week)
+  const n = team.games_played ?? team.wins + team.losses + team.ties;
   if (n <= 0) return { mu: prior.mu, sigma: prior.sigma, mean_sd: coldStartMeanSd(prior.sigma, 0) };
   const w = n / (n + SEEDING.shrinkGames);
   return {

@@ -11,6 +11,7 @@ import type {
   DriftStatus,
   EspnZeroQMode,
   IntegrityMode,
+  MedianGameMode,
   SeedingMode,
   Toolset,
   WeatherSource,
@@ -289,6 +290,19 @@ export interface McpServerOptions {
    * `warn` = one re-read within the call site's reserve, then a `partial` line (changes output).
    */
   readonly integrity?: IntegrityMode;
+  /**
+   * `EFF_MEDIAN_GAME` (roadmap C25 Stage 2b; src/domain/analytics/median.ts): the season
+   * simulator's weekly game against the league median. Omitted or `off` = none, exactly as before;
+   * `on` = simulated (past median results rebuilt when ESPN's standings do not count them); `auto` =
+   * on when the standings count two results a week (changes output only in such a league).
+   */
+  readonly medianGame?: MedianGameMode;
+  /**
+   * Roadmap C25 Stage 2 (src/mcp/seasonCache.ts): memoise identical season simulations per services
+   * bundle. Omitted or true = on (byte-identical to an uncached run); false = every run simulates
+   * (the tests' reference).
+   */
+  readonly seasonCache?: boolean;
   /** Fixture mode only: the echo-spike nonce placed in the `instructions` (plan 10 A11b). */
   readonly spikeNonce?: string;
   /** EFF_ENABLE_WRITES=true was set (reported, never honoured — plan 02 §3.2; PHASE W SEAM). */

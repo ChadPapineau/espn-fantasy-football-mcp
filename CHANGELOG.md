@@ -10,6 +10,29 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
 
 ### Added
 
+- **Roadmap C25 Stages 1, 2 and 2b: median-game leagues in the season simulator, behind
+  `EFF_MEDIAN_GAME` (default `off`, output unchanged), and a shared season simulation.**
+  `src/domain/analytics/median.ts` ranks one week's scores against the league median, infers whether
+  the standings count one result per game or two (also when the standings view is one week behind the
+  matchups) and rebuilds past median results from the scores. When the median game is on, the
+  simulator adds one result per remaining regular-season week to each team's wins, losses and ties
+  (never to points for or against, never to the head-to-head tiebreak), the clinch and elimination
+  bound counts those weeks, and the weekly scoring model divides points for by the games actually
+  played instead of halving the mean when the standings count two results a week. `EFF_MEDIAN_GAME`:
+  `off` (as before), `on` (past median results computed from the scores when ESPN's standings do not
+  count them), `auto` (on only when the standings count two results per week). It reaches
+  `espn_analyze_matchup` with `mode: season`, the lineup's points-for exchange rate and the playoff
+  chances the schedule, roster, waiver and trade tools read. A season simulation with exactly the same
+  inputs and seed is now computed once per server and shared (`src/mcp/seasonCache.ts`; the clock
+  stamps re-stamped on reuse; a cancelled or deadline-cut run is never shared, and a call waiting on
+  another call's run stops when its own call is cancelled). With the variable unset, `off`, or `auto`
+  in a league whose standings count one result per game, every tool result and `tools/list` are
+  byte-identical (ruling R21-1: the golden under unset, `off` and `auto`; every fx-10h fixture under
+  unset, over two passes 3 minutes apart, and `auto`, against digests computed before C25
+  (`fixtures/golden/fx-10h-variants.json`); the simulator's scenarios against digests computed before
+  C25; and the cache on and off at two clock times). Deferred to the batched Lane 2 round: stakes, leverage and
+  the final-place table (the rest of Stage 1's design), the served `median` block and warnings (Stage
+  3), ESPN's `scoringEnhancementType` in the league rules, and seed sharing across tools (Stage 4).
 - **Roadmap C17 Stages A and B: `eff tune` fits each position's weekly CV and reports band coverage
   (output unchanged).** On a final week the retrospective now also stores, with its proposal set, the
   position-CV evidence of the forecasts it scored: closed-form Gamma CRPS sums per position (QB, RB, WR,

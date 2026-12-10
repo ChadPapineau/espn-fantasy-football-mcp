@@ -86,12 +86,25 @@ export {
   type StandingRow,
 } from "./lineup.js";
 export {
+  decidedGames,
+  inferMedianLeague,
+  medianOutcomes,
+  medianState,
+  MEDIAN_GAME_MODES,
+  playedMedianResults,
+  type MedianGameMode,
+  type MedianInference,
+  type MedianState,
+  type MedianVerdict,
+} from "./median.js";
+export {
   bracketOrder,
   simulateSeason,
   tiebreakChain,
   type PlayedGame,
   type PlayoffRound,
   type ScheduledGame,
+  type SeasonPathProbe,
   type SeasonSimOutcome,
   type SeasonSimRequest,
   type SeasonTeam,

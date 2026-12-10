@@ -53,7 +53,9 @@ beforeAll(async () => {
     clock: m.clock,
     publishEspn: false,
   });
-  ({ client, close } = await connect(world, { options: { toolset: "full" } }));
+  // the season cache off (roadmap C25 Stage 2): a repeated identical call must reach the spied
+  // simulator again, not share the first call's run
+  ({ client, close } = await connect(world, { options: { toolset: "full", seasonCache: false } }));
   await call(client, "espn_get_league");
   await call(client, "espn_get_standings");
 }, 120_000);

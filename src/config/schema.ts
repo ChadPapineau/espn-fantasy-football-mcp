@@ -54,6 +54,13 @@ export type WeatherSource = (typeof WEATHER_SOURCES)[number];
 export const ESPN_ZERO_MODES = ["espn", "estimate"] as const;
 export type EspnZeroQMode = (typeof ESPN_ZERO_MODES)[number];
 /**
+ * The weekly game against the league median (roadmap C25 Stage 2b; src/domain/analytics/median.ts):
+ * `off` (the default, today's output) | `on` (simulated; past median results rebuilt from the scores
+ * when ESPN's standings do not count them) | `auto` (on when the standings count two results a week).
+ */
+export const MEDIAN_GAME_MODES = ["off", "on", "auto"] as const;
+export type MedianGameMode = (typeof MEDIAN_GAME_MODES)[number];
+/**
  * The snapshot integrity hook (roadmap C7 Stage B; src/mcp/integrity.ts): `off` runs no check (the
  * default, today's output); `log` checks every roster read and logs codes and counts only (output
  * byte-identical, no request); `warn` also re-reads a body with a hard finding once, within the call
@@ -301,6 +308,7 @@ export const CONFIG_KEYS = [
   "EFF_WEATHER_SOURCE",
   "EFF_ESPN_ZERO_Q",
   "EFF_INTEGRITY",
+  "EFF_MEDIAN_GAME",
   "EFF_SETUP_PORT",
   "EFF_PROBE_LEAGUE_ID",
   "EFF_ESPN_READ_HOST",
@@ -364,6 +372,7 @@ export const CONFIG_KEY_SPECS: readonly ConfigKeySpec[] = Object.freeze([
   spec("EFF_WEATHER_SOURCE", "server", "Weather source for outdoor games: open-meteo (non-commercial) | nws.", "open-meteo", { file: true }),
   spec("EFF_ESPN_ZERO_Q", "server", "When ESPN projects 0 for a player it lists questionable: espn (serve ESPN's 0) | estimate (his points if active × a discounted P(active)).", "espn", { file: true }),
   spec("EFF_INTEGRITY", "server", "Roster integrity checks: off | log (codes and counts to the server log; output unchanged) | warn (one re-read of a faulty roster read, then a partial line; changes tool output).", "off", { file: true }),
+  spec("EFF_MEDIAN_GAME", "server", "Weekly game against the league median: off | on | auto (on when the standings count two results per week). With on, past median results are computed from the scores when ESPN's standings do not count them.", "off", { file: true }),
   spec("EFF_SETUP_PORT", "server", "Exact port for `eff setup --page` (no fallback when set). Unset: 8790, then 8790-8799.", null, { file: true }),
   spec("EFF_PROBE_LEAGUE_ID", "server", "A public ESPN league id for the keyless drift probe. Local only; never commit a real value.", null, { file: true }),
   spec("EFF_ESPN_READ_HOST", "server", "Emergency read-host override; must match ^[a-z0-9-]+\\.fantasy\\.espn\\.com$ and is never the write host.", ESPN_READ_HOST_DEFAULT, { file: true }),
@@ -573,6 +582,8 @@ export interface Config {
   readonly espnZeroQ: EspnZeroQMode;
   /** EFF_INTEGRITY (roadmap C7 Stage B): the roster integrity hook's mode. */
   readonly integrity: IntegrityMode;
+  /** EFF_MEDIAN_GAME (roadmap C25 Stage 2b): the season simulator's median game. */
+  readonly medianGame: MedianGameMode;
   readonly setupPort: number | null;
   readonly espnReadHost: string;
   /** The Env registration gate's raw value (EFF_ENABLE_WRITES === "true"). Reported, never honoured. */
@@ -832,6 +843,7 @@ export function loadConfig(
   const weatherSource = oneOf("EFF_WEATHER_SOURCE", WEATHER_SOURCES, "open-meteo");
   const espnZeroQ = oneOf("EFF_ESPN_ZERO_Q", ESPN_ZERO_MODES, "espn");
   const integrity = oneOf("EFF_INTEGRITY", INTEGRITY_MODES, "off");
+  const medianGame = oneOf("EFF_MEDIAN_GAME", MEDIAN_GAME_MODES, "off");
   const setupPort = intIn("EFF_SETUP_PORT", 1024, 65535);
 
   const hostRaw = pick("EFF_ESPN_READ_HOST");
@@ -944,6 +956,7 @@ export function loadConfig(
     weatherSource,
     espnZeroQ,
     integrity,
+    medianGame,
     setupPort,
     espnReadHost,
     writesRequested,

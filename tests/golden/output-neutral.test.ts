@@ -38,8 +38,13 @@
 // frozen (the CV overrides are threaded but absent). C17 Stage B's review follow-up adds
 // `tuned_calls` — the E1-fed calls under full and the roster calls with a tuned document holding
 // weight_espn 0.8 and no position_cv, frozen on the same 75606ac tree — and checks a document holding
-// only shrink_k.yards_per_target against the untuned digests (equal on 75606ac too). Fixture mode
-// only: no network, temp HOME.
+// only shrink_k.yards_per_target against the untuned digests (equal on 75606ac too). Roadmap C25
+// (Stages 1, 2 and 2b: the season simulator's median game, `games_played` and the season cache)
+// adds a property, no digest: with EFF_MEDIAN_GAME unset (the main test, the cache on), `off` and
+// `auto`, tools/list, the lists, the matchup calls, every E1-fed call and every roster call hash to
+// the golden (fx-10h counts one result per game, so `auto` stays off there; every fx-10h variant is
+// tests/mcp/median-game-neutral.test.ts, the cache at two clock times tests/mcp/season-cache.test.ts
+// and season-cache-unit.test.ts). Fixture mode only: no network, temp HOME.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { validateProposalSet } from "../../src/domain/reclog/tune.js";
@@ -160,6 +165,26 @@ describe("the served surface is byte-identical to the frozen golden (R21-1)", ()
       expect(hashAll(await rosterCallTexts(env)), mode).toEqual(golden.roster_calls);
     }
   }, 1_200_000);
+
+  it("C25: EFF_MEDIAN_GAME off and auto leave tools/list, the lists and every season-reading result as frozen", async () => {
+    // fx-10h's standings count one result per game, so `auto` leaves the median game off there; the
+    // season cache (on by default) runs in every held call. The held calls that read the season
+    // simulator: the matchup calls' fixture league, E3/E9/the roster analysis/the schedule among the
+    // E1-fed calls, and E3 season, E5 waivers (P(alive)) and E6 trade among the roster calls
+    for (const mode of ["off", "auto"] as const) {
+      const env = { EFF_MEDIAN_GAME: mode };
+      for (const t of ["core", "full"] as const) {
+        expect(await toolsList(t, env), `${mode} ${t}`).toEqual(golden.tools_list[t]);
+        expect(await serverLists(t, env), `${mode} ${t}`).toEqual(golden.server_lists[t]);
+      }
+      expect(hashAll(await matchupCallTexts(env)), mode).toEqual(golden.matchup_calls);
+      for (const t of ["core", "full"] as const)
+        expect(hashAll(await projectionCallTexts(t, env)), `${mode} ${t}`).toEqual(
+          golden.projection_calls[t],
+        );
+      expect(hashAll(await rosterCallTexts(env)), mode).toEqual(golden.roster_calls);
+    }
+  }, 1_800_000);
 
   it("C17: the retrospective stores the position-CV evidence and proposals; what it serves is as frozen", async () => {
     const stored: Record<string, ParameterProposalSet | null> = {};

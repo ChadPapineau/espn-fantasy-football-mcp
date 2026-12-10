@@ -150,6 +150,16 @@ output-neutral stage that can land under R21-1, and their output changes wait fo
   document (frozen on 75606ac, equal to `retro_calls`). Noted: an applied `position_cv` changes the
   retrospective's `crps_espn` for weeks served before the apply, and the coverage nominal and the
   CRPS at "current" use the CV in effect at retro time, not each row's served CV.
+- 2026-12-10: C25 Stages 1, 2 and 2b landed on `build/roadmap-neutral`: `median.ts` (outcomes, the
+  standings inference, the rebuilt past results), the simulator's median W/L (kept out of PF/PA and the
+  H2H tiebreak), the clinch bound counting median weeks and `games_played` behind request fields; the
+  season cache (`src/mcp/seasonCache.ts`, on, byte-identical, `as_of` re-stamped on a hit); and
+  `EFF_MEDIAN_GAME` (default `off`; `auto` acts only when the standings count two results a week). Held
+  byte-identical by the golden under unset, `off` and `auto`, every fx-10h fixture (unset over two
+  passes, and `auto`) against digests computed on 3a94781 (`fixtures/golden/fx-10h-variants.json`),
+  domain digests computed on 3a94781 and the cache at two clock times. Not built yet: stakes, leverage, the
+  final-place table, the `scoringEnhancementType` rules field and the doctor row; S3 and S4 wait for the
+  batched round.
 
 **The Yahoo season-fresh port (R21-4; the companion reuse plan).** Batch P2, the off-season "season-fresh
 core", before the 2027 preseason: the game calendar and season model (preseason, regular, postseason and

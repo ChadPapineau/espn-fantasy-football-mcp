@@ -57,6 +57,7 @@ const COPIED_FROM_ENV: readonly ConfigKey[] = [
   "EFF_WEATHER_SOURCE",
   "EFF_ESPN_ZERO_Q",
   "EFF_INTEGRITY",
+  "EFF_MEDIAN_GAME",
   "EFF_PROBE_LEAGUE_ID",
   "EFF_ESPN_READ_HOST",
 ];
@@ -79,6 +80,8 @@ function resolvedValue(config: LenientConfig, key: ConfigKey): string | null {
       return config.espnZeroQ;
     case "EFF_INTEGRITY":
       return config.integrity;
+    case "EFF_MEDIAN_GAME":
+      return config.medianGame;
     case "EFF_PROBE_LEAGUE_ID":
       return config.probeLeagueId;
     case "EFF_ESPN_READ_HOST":

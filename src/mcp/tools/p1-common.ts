@@ -15,6 +15,14 @@ import {
   type TeamWeekProjection,
 } from "../../domain/analytics/seasonRoster.js";
 import {
+  decidedGames,
+  inferMedianLeague,
+  medianState,
+  playedMedianResults,
+  type MedianGameMode,
+  type MedianState,
+} from "../../domain/analytics/median.js";
+import {
   simulateSeason,
   type PlayedGame,
   type PlayoffRound,
@@ -53,6 +61,7 @@ import { BOUNDS } from "../bounds.js";
 import type { InputStamp } from "../envelope.js";
 import { fromBudgetSignal } from "../errors.js";
 import type { ToolContext } from "../define.js";
+import { cachedSeason, seasonCacheKey } from "../seasonCache.js";
 import {
   carryOutcome,
   cpuDeadlineOf,
@@ -190,12 +199,26 @@ export async function projectMany(
   return { byId, partial };
 }
 
-/** The simulator's season inputs: standings (the view when read, else from the results), games. */
+/**
+ * The simulator's season inputs: standings (the view when read, else from the results), games.
+ * Roadmap C25 Stage 2b: `medianGame` (EFF_MEDIAN_GAME) `off` — the default — returns exactly the
+ * inputs above and `median` null. `on` / `auto` infer whether the standings count two results a
+ * week (median.ts) and, when the median game is on, set each team's `games_played` to its decided
+ * H2H games (the weekly model's divisor) and, for a league whose standings do not count the median
+ * (a commissioner tracking it by hand), add the past median results rebuilt from the scores.
+ */
 export function seasonInputs(
   matchups: readonly Matchup[],
   standings: Standings | null,
   rules: LeagueRules,
-): { teams: SeasonTeam[]; played: PlayedGame[]; remaining: ScheduledGame[] } {
+  medianGame: MedianGameMode = "off",
+): {
+  teams: SeasonTeam[];
+  played: PlayedGame[];
+  remaining: ScheduledGame[];
+  /** Null under `off`; never a request field (the simulator's `median` is `{ enabled }`). */
+  median_state: MedianState | null;
+} {
   const derived = standingsFromMatchups(
     matchups,
     rules.playoffs.regular_season_matchups,
@@ -213,7 +236,75 @@ export function seasonInputs(
           points_for: t.points_for,
           points_against: t.points_against,
         }));
-  return { teams, played: derived.played, remaining: derived.remaining };
+  if (medianGame === "off")
+    return { teams, played: derived.played, remaining: derived.remaining, median_state: null };
+  return {
+    ...withMedian(teams, derived.played, derived.remaining, rules, medianGame),
+    remaining: derived.remaining,
+  };
+}
+
+/** The median game's state and the standings it simulates from (seasonInputs, mode on / auto). */
+function withMedian(
+  teams: readonly SeasonTeam[],
+  played: PlayedGame[],
+  remaining: readonly ScheduledGame[],
+  rules: LeagueRules,
+  mode: MedianGameMode,
+): { teams: SeasonTeam[]; played: PlayedGame[]; median_state: MedianState } {
+  const regular = rules.playoffs.regular_season_matchups;
+  const inference = inferMedianLeague(teams, played, regular, remaining);
+  const state = medianState(mode, inference, null);
+  if (!state.enabled) return { teams: [...teams], played, median_state: state };
+  // the games the standings count: H2H decided over the regular periods (less the period a lagging
+  // standings view does not count yet)
+  const lagging = inference.verdict === "lagging" ? inference.lagging_period : null;
+  const games = decidedGames(played, regular, lagging);
+  let out: SeasonTeam[] = teams.map((t) => ({ ...t, games_played: games.get(t.team_id) ?? 0 }));
+  const notes = [...state.notes];
+  // a lagging standings view: that period's game is not in the standings and is not simulated (it
+  // is decided), so its median result is left out of the whole run too — said, not silent
+  if (lagging !== null)
+    notes.push(
+      `period ${String(lagging)}'s game and median results are left out of this season run (decided, not yet in the standings)`,
+    );
+  if (state.add_past) {
+    const past = playedMedianResults(
+      played.filter((g) => regular === null || g.period <= regular),
+      out.map((t) => t.team_id),
+      lagging === null ? [] : [lagging],
+    );
+    out = out.map((t) => {
+      const m = past.byTeam.get(t.team_id);
+      return m === undefined
+        ? t
+        : { ...t, wins: t.wins + m.wins, losses: t.losses + m.losses, ties: t.ties + m.ties };
+    });
+    if (past.skipped.length > 0)
+      notes.push(
+        `no median result rebuilt for period ${past.skipped.join(", ")} (not every team's score was decided)`,
+      );
+    if (past.odd_n) notes.push("odd league size: a period's middle score counted below the median");
+  }
+  return { teams: out, played, median_state: { ...state, notes } };
+}
+
+/**
+ * The outcome with the median game's notes as assumptions and its warnings added (none when the
+ * median game is off or `state` is null: the outcome is returned as is).
+ */
+export function withMedianNotes<T extends SeasonSimOutcome>(sim: T, state: MedianState | null): T {
+  if (state?.enabled !== true) return sim;
+  const rec = sim.data.rec;
+  const notes = state.notes.map((text) => ({
+    text,
+    revisit_trigger: "the league's median setting is read from ESPN",
+  }));
+  return {
+    ...sim,
+    data: { ...sim.data, rec: { ...rec, assumptions: [...rec.assumptions, ...notes] } },
+    warnings: [...sim.warnings, ...state.warnings.filter((w) => !sim.warnings.includes(w))],
+  };
 }
 
 /**
@@ -269,7 +360,12 @@ export async function runSeason(
   ctx: ToolContext,
   r: SeasonRun,
 ): Promise<SeasonSimOutcome | FittedSeasonOutcome | null> {
-  const { teams, played, remaining } = seasonInputs(r.matchups, r.standings, r.rules);
+  const {
+    teams,
+    played,
+    remaining,
+    median_state: median,
+  } = seasonInputs(r.matchups, r.standings, r.rules, ctx.options.medianGame ?? "off");
   const teamCount = r.rules.playoffs.team_count;
   if (teamCount === null || teams.length < 2 || !teams.some((t) => t.team_id === r.me)) return null;
   const rounds = r.through_playoffs === false ? [] : playoffRoundsOf(r.rules.playoffs);
@@ -293,16 +389,32 @@ export async function runSeason(
     n_sims: r.n_sims,
     marginal: r.marginal,
     ...(r.playoff_pct_espn === undefined ? {} : { playoff_pct_espn: r.playoff_pct_espn }),
+    ...(median?.enabled === true ? { median: { enabled: true } } : {}),
     clock: ctx.services.clock,
     pacer: ctx.pacer,
     rng: seededRng(r.seed),
     deadline_ms: cpuDeadlineOf(ctx),
   };
   const projections = r.projections ?? null;
-  const sim =
-    projections !== null && projections.size > 0
-      ? await simulateFittedSeason({ ...base, teams, projections })
-      : await simulateSeason({ ...base, teams });
+  const fitted = projections !== null && projections.size > 0;
+  // roadmap C25 Stage 2: identical requests share one run (seasonCache.ts; byte-identical)
+  const key = seasonCacheKey(fitted ? "fitted" : "plain", r.seed, {
+    ...base,
+    teams,
+    ...(fitted ? { projections } : {}),
+  });
+  const simulated = await cachedSeason(
+    ctx.services,
+    key,
+    { clock: ctx.services.clock },
+    (): Promise<SeasonSimOutcome | FittedSeasonOutcome> =>
+      fitted
+        ? simulateFittedSeason({ ...base, teams, projections })
+        : simulateSeason({ ...base, teams }),
+    ctx.options.seasonCache !== false,
+    ctx.pacer,
+  );
+  const sim = withMedianNotes(simulated, median);
   // the simulator re-runs the bracket from the seeds: rounds ESPN has already decided are taken
   // from its results (Stage C finding season-sim-played-playoff-rounds-ignored)
   return withPlayedBracket(sim, bracketState(r.matchups, r.rules, r.standings), rounds, r.me);

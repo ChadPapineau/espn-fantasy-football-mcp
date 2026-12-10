@@ -687,6 +687,7 @@ export function buildServices(args: BuildServicesArgs): Wiring {
     weatherSource: config.weatherSource,
     espnZeroQ: config.espnZeroQ,
     integrity: config.integrity,
+    medianGame: config.medianGame,
     tuned: loadTunedOverrides(config.configDir, logger),
     writesRequested: config.writesRequested,
     writeGates: { allHold: false, firstFailing: gates.firstFailing ?? "module_not_built" },
