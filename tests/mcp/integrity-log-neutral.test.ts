@@ -17,7 +17,7 @@ import { CREDENTIAL_FORMAT_VERSION } from "../../src/auth/types.js";
 import { clearIntegrityMemo } from "../../src/mcp/integrity.js";
 import { buildServices } from "../../src/services/index.js";
 import { fakeCookies } from "../auth/helpers.js";
-import { maskVolatile } from "../golden/output-neutral.js";
+import { AGE_KEYS, maskVolatile } from "../golden/output-neutral.js";
 import { ROOT, call, connect, fixtureFetchPlus, makeWorld } from "./helpers/world.js";
 
 const STORED_AT = "2026-10-01T11:00:00.000Z";
@@ -96,7 +96,9 @@ async function run(mode: "off" | "log", session: "none" | "rejected"): Promise<R
     const bodies: string[] = [];
     for (const [tool, args] of CALLS) {
       const r = await call(c.client, tool, args);
-      bodies.push(`${tool} ${String(r.isError)} ${maskVolatile(JSON.stringify(r.body))}`);
+      // age_s (seconds since a source loaded) is the running clock, which a loaded machine moves
+      // between the off and log runs (seen 0 vs 1 under a coverage shard): masked as the goldens do
+      bodies.push(`${tool} ${String(r.isError)} ${maskVolatile(JSON.stringify(r.body), AGE_KEYS)}`);
     }
     const row = world.store.repos.credentialState.get();
     return {
