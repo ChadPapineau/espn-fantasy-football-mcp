@@ -4,6 +4,10 @@
 // each registry name maps to a V2Params path where the meaning is the same; a name with no v2
 // counterpart, a non-finite value or one outside V2_PARAM_BOUNDS is ignored and listed — never
 // guessed. `weight_espn` is the ensemble's request-level weight, returned apart. Pure. New here.
+// Roadmap C17 Stage B (plan 10 §3.3 C9 re-fit): `position_cv.<POS>` names are recognised — applied,
+// never `ignored`, when within POSITION_CV_TUNABLE's bounds — and returned apart as `cv_overrides`
+// for the request (v2's anchor-failed fallback and C12 spread read the positional CV).
+import { POSITION_CV_TUNABLE } from "../constants.js";
 import { inBounds, withParam } from "./fit.js";
 import type { V2Params } from "./types.js";
 
@@ -35,7 +39,14 @@ export interface TunedApplication {
   readonly applied: readonly string[];
   /** Registry names ignored (no v2 counterpart, non-finite, or out of bounds), sorted. */
   readonly ignored: readonly string[];
+  /** The applied `position_cv.<POS>` values (roadmap C17), for V2Request.cv_overrides. */
+  readonly cv_overrides: Readonly<Record<string, number>>;
 }
+
+/** The `position_cv.<POS>` names v2 recognises (POSITION_CV_TUNABLE's positions). */
+const POSITION_CV_NAMES: ReadonlySet<string> = new Set(
+  POSITION_CV_TUNABLE.positions.map((p) => `position_cv.${p}`),
+);
 
 /** The parameters with every applicable tuned value set (the input is never mutated). */
 export function applyTunedOverrides(
@@ -46,6 +57,7 @@ export function applyTunedOverrides(
   let weight: number | null = null;
   const applied: string[] = [];
   const ignored: string[] = [];
+  const cv: Record<string, number> = {};
   for (const name of Object.keys(overrides).sort()) {
     const v = overrides[name];
     if (typeof v !== "number" || !Number.isFinite(v)) {
@@ -55,6 +67,13 @@ export function applyTunedOverrides(
     if (name === "weight_espn") {
       if (v >= 0 && v <= 1) {
         weight = v;
+        applied.push(name);
+      } else ignored.push(name);
+      continue;
+    }
+    if (POSITION_CV_NAMES.has(name)) {
+      if (v >= POSITION_CV_TUNABLE.min && v <= POSITION_CV_TUNABLE.max) {
+        cv[name] = v;
         applied.push(name);
       } else ignored.push(name);
       continue;
@@ -69,5 +88,5 @@ export function applyTunedOverrides(
     params = withParam(params, path, v);
     applied.push(name);
   }
-  return { params, weight_espn: weight, applied, ignored };
+  return { params, weight_espn: weight, applied, ignored, cv_overrides: cv };
 }

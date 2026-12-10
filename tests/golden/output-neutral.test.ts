@@ -28,11 +28,25 @@
 // rejected stored session). `warn` changes served output by design (a re-read, a partial line) and stays off by
 // default: it is not asserted here — a future fixture with a real hard fault would fail this golden
 // for the wrong reason — and is driven by tests/mcp/integrity-reread.test.ts, with the fixture guard
-// (tests/mcp/integrity-fixtures.test.ts) proving no fixture body carries a hard fault. Fixture mode
+// (tests/mcp/integrity-fixtures.test.ts) proving no fixture body carries a hard fault. Roadmap C17
+// adds `retro_calls` — espn_analyze_retrospective on fx-10h week 4 under core and full with a pre-lock
+// served projection stored for every box-score player of weeks 1–4, computed by the helpers on a
+// `git archive 75606ac` tree, before C17 changed src/ — and the C17 property: the position-CV fit now
+// runs on that call and its stored set carries the dispersion block and position_cv proposals, while
+// the served result (its `parameter_changes_proposed`, `rec` and warnings included) hashes to the
+// golden; with no tuned position_cv applied every E1-fed and roster-reading result above stays as
+// frozen (the CV overrides are threaded but absent). C17 Stage B's review follow-up adds
+// `tuned_calls` — the E1-fed calls under full and the roster calls with a tuned document holding
+// weight_espn 0.8 and no position_cv, frozen on the same 75606ac tree — and checks a document holding
+// only shrink_k.yards_per_target against the untuned digests (equal on 75606ac too). Fixture mode
 // only: no network, temp HOME.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { validateProposalSet } from "../../src/domain/reclog/tune.js";
+import type { ParameterProposalSet } from "../../src/domain/reclog/types.js";
+import type { TunedOverrides } from "../../src/mcp/services.js";
 import {
+  AGE_KEYS,
   OUTPUT_NEUTRAL_PATH,
   PROJECTION_CALLS,
   buildOutputNeutral,
@@ -40,7 +54,10 @@ import {
   matchupCallTexts,
   matchupDomainTexts,
   projectionCallTexts,
+  RETRO_CALLS,
   ROSTER_CALLS,
+  ROSTER_MASK,
+  retroCallTexts,
   rosterCallTexts,
   serverLists,
   sha256,
@@ -61,6 +78,21 @@ describe("the served surface is byte-identical to the frozen golden (R21-1)", ()
     expect(now.matchup_domain).toEqual(golden.matchup_domain);
     expect(now.projection_calls).toEqual(golden.projection_calls);
     expect(now.roster_calls).toEqual(golden.roster_calls);
+    expect(now.retro_calls).toEqual(golden.retro_calls);
+    expect(now.tuned_calls).toEqual(golden.tuned_calls);
+    // the tuned document really is read (weight_espn moves E1's served numbers): the hold is not vacuous
+    expect(golden.tuned_calls.projection_full).not.toEqual(golden.projection_calls.full);
+    expect(Object.keys(golden.tuned_calls.projection_full).sort()).toEqual(
+      Object.keys(golden.projection_calls.full).sort(),
+    );
+    expect(Object.keys(golden.tuned_calls.roster).sort()).toEqual(
+      Object.keys(golden.roster_calls).sort(),
+    );
+    expect(Object.keys(golden.retro_calls).sort()).toEqual(RETRO_CALLS.map((m) => m.name).sort());
+    // the retro with the tuned document (retro-p3 threads it into the ESPN comparator's positionCv)
+    // served the untuned retro bytes on 75606ac too: retro reads no weight_espn and the doc has no
+    // position_cv
+    expect(golden.tuned_calls.retro).toEqual(golden.retro_calls);
     expect(Object.keys(golden.roster_calls).sort()).toEqual(ROSTER_CALLS.map((m) => m.name).sort());
     // the golden covers what it claims: 18 core tools, 34 full, the matchup tool (a P1 tool) in full
     expect(Object.keys(golden.tools_list.core)).toHaveLength(18);
@@ -99,7 +131,7 @@ describe("the served surface is byte-identical to the frozen golden (R21-1)", ()
         PROJECTION_CALLS.some((m) => m.tool === tool && m.toolsets.includes("full")),
         tool,
       ).toBe(true);
-  }, 600_000);
+  }, 900_000);
 
   it("C12: EFF_ESPN_ZERO_Q=espn and =estimate leave tools/list, the lists and every E1-fed result as frozen", async () => {
     for (const mode of ["espn", "estimate"] as const) {
@@ -128,6 +160,47 @@ describe("the served surface is byte-identical to the frozen golden (R21-1)", ()
       expect(hashAll(await rosterCallTexts(env)), mode).toEqual(golden.roster_calls);
     }
   }, 1_200_000);
+
+  it("C17: the retrospective stores the position-CV evidence and proposals; what it serves is as frozen", async () => {
+    const stored: Record<string, ParameterProposalSet | null> = {};
+    const texts = await retroCallTexts({}, (name, world) => {
+      const raw = world.store.repos.parameterProposals.latest("0", 2026);
+      stored[name] = raw === null ? null : validateProposalSet(raw);
+    });
+    expect(hashAll(texts)).toEqual(golden.retro_calls);
+    for (const m of RETRO_CALLS) {
+      const set = stored[m.name];
+      // the fit ran: the block and its own hash are stored, and position_cv was proposed (no other
+      // parameter had evidence, so the set carries only position_cv proposals)
+      expect(set?.dispersion, m.name).toBeDefined();
+      expect(set?.dispersion_sha256, m.name).toMatch(/^[0-9a-f]{64}$/);
+      expect(set?.proposals.length, m.name).toBeGreaterThan(0);
+      expect(
+        set?.proposals.every((p) => p.fit === "position_cv"),
+        m.name,
+      ).toBe(true);
+      // ... and none of it reached the served result
+      const body = JSON.parse(texts[m.name] ?? "{}") as { structuredContent: unknown };
+      // (`position_cv` alone is a served Dist basis; the parameter names carry a dot)
+      expect(JSON.stringify(body), m.name).not.toMatch(/position_cv\.|dispersion/);
+      const data = (body.structuredContent as { data: { parameter_changes_proposed: unknown } })
+        .data;
+      expect(data.parameter_changes_proposed, m.name).toEqual([]);
+    }
+  }, 600_000);
+
+  it("C17: a tuned document with no position_cv that v1/v2 do not read serves the untuned golden", async () => {
+    // on the 75606ac tree this document served the untuned digests exactly (checked when tuned_calls
+    // was frozen); with the CV overrides threaded it still does — E1-fed calls and roster calls
+    const doc: TunedOverrides = {
+      values: { "shrink_k.yards_per_target": 50 },
+      updated_at: "2026-10-01T00:00:00.000Z",
+    };
+    expect(hashAll(await projectionCallTexts("full", {}, AGE_KEYS, doc))).toEqual(
+      golden.projection_calls.full,
+    );
+    expect(hashAll(await rosterCallTexts({}, ROSTER_MASK, doc))).toEqual(golden.roster_calls);
+  }, 900_000);
 
   it("C35 opt-in on: every scenario minus opponent_lineup and its notes hashes to the golden", async () => {
     for (const schedule_known of [false, true]) {

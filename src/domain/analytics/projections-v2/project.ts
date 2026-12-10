@@ -15,6 +15,8 @@
 // clock, rng, pacer injected. New here. Roadmap C12 Stage 2 (design C12 changes 3, 4, 11): a target
 // carrying v1's ESPN-zero decision (V2Target.espn_zero) is re-estimated with v2's own active points
 // and practice-cell P(active), anchored to that mean at weight 1 and labelled weight_espn 0.
+// Roadmap C17 Stage B: every positional CV read here (the anchor-failed fallback, the C12 spread)
+// takes the request's `cv_overrides` (human-applied `position_cv.<POS>`; absent: the shipped CVs).
 import type { Rng } from "../../clock.js";
 import type { Dist, ScoringSettings, StatLine } from "../../scoring/types.js";
 import { score } from "../../scoring/engine.js";
@@ -263,7 +265,7 @@ export async function projectV2(req: V2Request): Promise<V2Outcome> {
             r_trail: activePoints(result.expectation, settings),
             w_sum: ez.w_sum,
             r_espn: ez.r_espn,
-            cv: positionCv(t.position, t.position_id, settings),
+            cv: positionCv(t.position, t.position_id, settings, req.cv_overrides),
             kickoff_ms: ez.kickoff_ms,
             now_ms: ez.now_ms ?? req.clock.nowMs(),
           });
@@ -613,7 +615,7 @@ function assemble(
     // p, so pinning it would serve a zero mass that disagrees with the reported P(active)
     served = zeroInflatedGammaDist(
       p.zero.mean / p.zero.p,
-      positionCv(t.position, t.position_id, settings),
+      positionCv(t.position, t.position_id, settings, req.cv_overrides),
       p.zero.p,
       "position_cv",
     );
@@ -624,7 +626,11 @@ function assemble(
       ),
     );
   } else if (p.anchor_failed) {
-    served = gammaDist(ens.mean, positionCv(t.position, t.position_id, settings), "position_cv");
+    served = gammaDist(
+      ens.mean,
+      positionCv(t.position, t.position_id, settings, req.cv_overrides),
+      "position_cv",
+    );
     assumptions.push(
       A(
         "the opportunity simulation could not carry the ensemble mean: the positional CV spreads it",

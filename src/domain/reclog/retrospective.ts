@@ -11,6 +11,10 @@
 // Only decisions are scored (plan 07 E13 "score last week's calls"): every log kind is classified in
 // KIND_ROLES, a total map the compiler holds to RECOMMENDATION_KINDS, and the log's notes
 // (UNSCORED_KINDS — the retrospective's own `retro` report, `onboarding`, `executed`) are never calls.
+// Roadmap C17 Stage A (plan 10 §3.3 C9 re-fit; research 05 §1 step 9): PlayerForecast carries the
+// optional P(active), played flag, model version and C12 shape probability the position-CV fit reads,
+// and the result hands back the scored forecasts (`scored_forecasts`, never on the wire); nothing
+// served changes — the fit and the dispersion block are computed by the tool afterwards.
 
 import {
   correctionsWindowOpen,
@@ -140,6 +144,15 @@ export interface PlayerForecast {
   readonly espn: Dist | null;
   /** ESPN `appliedTotal` (realised). */
   readonly outcome: number;
+  /**
+   * Roadmap C17 (the position-CV fit only; never scored here): the stored P(active) at serve time,
+   * whether he played (ESPN's box score), the model that served the row and, for a C12-overridden
+   * week, the P(active) its spread used. Absent: the row is not used by the fit.
+   */
+  readonly p_active?: number | null;
+  readonly active?: boolean | null;
+  readonly model_version?: string | null;
+  readonly espn_zero_p?: number | null;
 }
 
 /** A probability forecast of one week and what happened. */
@@ -227,6 +240,11 @@ export interface RetrospectiveResult {
    * attribution rows or while the scored week is provisional (proposals read final weeks only).
    */
   readonly proposal_set: ParameterProposalSet | null;
+  /**
+   * Roadmap C17: the player forecasts scored above — valid, in the window, one per player-week —
+   * for the tool's position-CV fit (src/domain/reclog/dispersion.ts). Never served.
+   */
+  readonly scored_forecasts: readonly PlayerForecast[];
 }
 
 // --- subject index -----------------------------------------------------------------------------------
@@ -1340,6 +1358,7 @@ export function buildRetrospective(input: RetrospectiveInput, clock: Clock): Ret
     warnings,
     call_attribution: callAttribution,
     proposal_set: proposalSet,
+    scored_forecasts: forecasts,
   };
 }
 

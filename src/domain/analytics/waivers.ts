@@ -34,6 +34,8 @@
 // conditional drop, unbounded: one drop backed many immediate adds and a post-run kicker stream
 // overflowed the Rec's subjects (INTERNAL).
 // Pure. New here (the sibling's E5 was FAAB / K-DEF only).
+// Roadmap C17 Stage B: the candidate and drop spreads read the human-applied `position_cv.<POS>`
+// (WaiverRequest.cv_overrides; absent: the shipped CVs, so the served output is unchanged).
 import type { Clock } from "../clock.js";
 import { auditIr, type RosterSeat } from "../league/roster.js";
 import { nextWaiverRun, waiverOrderRuleOf } from "../league/rules.js";
@@ -68,6 +70,8 @@ import { clamp, normalDist, round, zeroDist } from "./math.js";
 import {
   espnRosLastWeek,
   positionCv,
+  tunedPositionCv,
+  type CvOverrides,
   rosGamesOf,
   rosShare,
   rosWeeksOf,
@@ -159,6 +163,8 @@ export interface WaiverRequest {
   readonly alive_by_week?: Readonly<Record<string, number>>;
   /** The league's S (required for the K/D-ST bracket model and the QB CV). */
   readonly settings?: ScoringSettings | null;
+  /** Roadmap C17 Stage B: the applied tuned values (`position_cv.<POS>` read); absent: shipped CVs. */
+  readonly cv_overrides?: CvOverrides | null;
   /**
    * The pro schedule (Stage C; additive): this week's kickoffs decide which players a claim can still
    * add or drop at its run and whether the claim reaches this week. Absent → the K/D-ST slice's
@@ -330,9 +336,12 @@ function cvOf(
   position: string,
   positionId: number,
   settings: ScoringSettings | null | undefined,
+  overrides: CvOverrides | null | undefined,
 ): number {
   if (settings !== null && settings !== undefined)
-    return positionCv(position, positionId, settings);
+    return positionCv(position, positionId, settings, overrides);
+  const tuned = tunedPositionCv(position, overrides);
+  if (tuned !== null) return tuned;
   return Object.hasOwn(POSITION_CV, position) ? (POSITION_CV[position] ?? DEFAULT_CV) : DEFAULT_CV;
 }
 
@@ -1088,7 +1097,7 @@ export async function analyzeWaivers(req: WaiverRequest): Promise<WaiverEngineOu
           : null;
       let mean = 0;
       let v = 0;
-      const cv = cvOf(c.position, c.position_id, settings);
+      const cv = cvOf(c.position, c.position_id, settings, req.cv_overrides);
       for (let wi = skip; wi < H; wi++) {
         const x = Math.max(0, cAsBench.weekly[wi] ?? 0) * (roles[wi]?.p ?? 0) * (weight[wi] ?? 1);
         mean += x;
@@ -1250,7 +1259,7 @@ export async function analyzeWaivers(req: WaiverRequest): Promise<WaiverEngineOu
           : {
               player_id: x.drop.player_id,
               name: x.drop.name,
-              value_ros: dropValue(x.drop, req.weeks.length, settings),
+              value_ros: dropValue(x.drop, req.weeks.length, settings, req.cv_overrides),
               re_add_risk: { percent_owned: x.drop.percent_owned, rivals_claiming: null },
               is_ir_move: false,
               activation_warning: irWarn,
@@ -1606,10 +1615,15 @@ export function planDropsAssumption(
   );
 }
 
-function dropValue(p: WaiverPlayer, weeks: number, settings: ScoringSettings | null): Dist {
+function dropValue(
+  p: WaiverPlayer,
+  weeks: number,
+  settings: ScoringSettings | null,
+  overrides: CvOverrides | null | undefined,
+): Dist {
   let mean = 0;
   let v = 0;
-  const cv = cvOf(p.position, p.position_id, settings);
+  const cv = cvOf(p.position, p.position_id, settings, overrides);
   for (let wi = 0; wi < weeks; wi++) {
     const x = Math.max(0, p.weekly[wi] ?? 0);
     mean += x;

@@ -44,6 +44,7 @@ export {
   type TotalMember,
 } from "./totals.js";
 export {
+  cvKeyOf,
   espnRosLastWeek,
   pActiveOf,
   positionCv,
@@ -55,6 +56,8 @@ export {
   rosWeekValue,
   rosWindow,
   targetOf,
+  tunedPositionCv,
+  type CvOverrides,
   type ImpliedTotal,
   type ProjectedPlayer,
   type ProjectedWeek,

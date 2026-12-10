@@ -398,6 +398,11 @@ export interface V2Request {
   readonly params?: V2Params;
   /** The ensemble weight on ESPN's mean (default WEIGHT_ESPN_V2 — plan 07 E1, ADV OBJ-02). */
   readonly weight_espn?: number;
+  /**
+   * Roadmap C17 Stage B: the human-applied `position_cv.<POS>` values (applyTunedOverrides'
+   * `cv_overrides`) every positional CV here reads; absent or null: the shipped CVs.
+   */
+  readonly cv_overrides?: Readonly<Record<string, number>> | null;
   readonly n_sims?: number;
   readonly clock: Clock;
   readonly rng: Rng;

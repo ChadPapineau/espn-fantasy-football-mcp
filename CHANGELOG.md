@@ -10,6 +10,25 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
 
 ### Added
 
+- **Roadmap C17 Stages A and B: `eff tune` fits each position's weekly CV and reports band coverage
+  (output unchanged).** On a final week the retrospective now also stores, with its proposal set, the
+  position-CV evidence of the forecasts it scored: closed-form Gamma CRPS sums per position (QB, RB, WR,
+  TE, K) on a 0.05 grid refined to 0.005, and how often outcomes fell inside the served p10–p90 and 1-sd
+  bands. The `eff tune` dry run prints a dispersion section (the CV in effect, the CRPS argmin, two
+  diagnostics, the step proposed or why not, and coverage with Wilson and week-clustered 95% intervals);
+  `--json` adds `dispersion`. `position_cv.<POS>` proposals (one 0.05 step at most, only when the gain
+  holds in both halves of the window, and only in a set with no other proposal) are applied by
+  `eff tune --apply` like the other parameters, and an applied value reaches v1, v2's fallback, the
+  waiver values (also in the injury cascade's claim verdicts), the replacement values, the schedule's streamer spread, the roster audit's drop
+  values and the retrospective's ESPN comparator. A tuned `position_cv.QB` replaces the pass-TD
+  formula. With no `position_cv` applied every tool result is byte-identical (ruling R21-1; the
+  golden's new `retro_calls`, its `tuned_calls` — the E1-fed, roster-reading and retrospective calls
+  with a tuned document holding no `position_cv`, frozen before C17 — and a `shrink_k`-only document
+  checked against the untuned digests). Once a `position_cv` is applied, the retrospective's ESPN
+  comparator uses it for every week it scores, including weeks served before the apply, so `crps_espn`
+  for past weeks can change (as an applied `weight_espn` already does). Every final-week set stored from this version on lists `position_cv.*`
+  evaluations, so an older build reads each such set (and a tuned file holding `position_cv.*`) as
+  invalid.
 - **Roadmap C35 Stage 1 and 1b: the opponent's lineup as set against his best (domain only, not
   served).** `src/domain/analytics/opponent-lineup.ts` reads the opponent's set and best lineups and
   up to 30 seat issues (ids and enums only). E3's request takes a new option, `opponent_lineup`

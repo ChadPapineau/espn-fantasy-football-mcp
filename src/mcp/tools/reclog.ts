@@ -7,8 +7,24 @@
 // `store.recommendation_log` on every read. Also the espn-ff://rec/* resource payloads. Phase 3 (plan
 // 10 C8, C9 — retro-p3.ts): attribution over the stored v2 projections, the proposal set persisted
 // for a human-run `eff tune` (never applied here), and E10's logged claims scored once final.
+// Roadmap C17 Stages A and B (plan 10 §3.3 C9 re-fit; research 05 §1 step 9): before the stored set
+// is written, the position-CV evidence of the scored forecasts is computed in cooperative steps and
+// merged into it (src/domain/reclog/dispersion.ts, tune.ts mergeDispersion) — after `data`, `rec` and
+// the wire are final; warnings pushed later (the store put, scoreClaims, recordOutcomes) do not read
+// it, so nothing served changes; a failure stores the set without it. Its cooperative yields go
+// through ctx.pacer, which may send one more notifications/progress when the request carried a
+// progressToken (wall-clock paced, as E13's other yields already are; not a tool result).
 import { z } from "zod/v4";
-import { SHIPPED_WEIGHT_ESPN } from "../../domain/analytics/index.js";
+import { SHIPPED_WEIGHT_ESPN, positionCv } from "../../domain/analytics/index.js";
+import {
+  CV_POSITIONS,
+  dispersionEvidence,
+  toDispersionRows,
+  type CurrentCv,
+} from "../../domain/reclog/dispersion.js";
+import { mergeDispersion, validateProposalSet } from "../../domain/reclog/tune.js";
+import type { CvPosition, ParameterProposalSet } from "../../domain/reclog/types.js";
+import type { ScoringSettings } from "../../domain/scoring/types.js";
 import { seededRng } from "../../domain/clock.js";
 import { weekGameState } from "../../domain/league/schedule.js";
 import type { BoxScoreMatchup, Week } from "../../domain/league/types.js";
@@ -359,6 +375,81 @@ export function callsByKind(kept: readonly unknown[], all: readonly unknown[]): 
   return parts.length === 0 ? null : `calls kept by kind: ${parts.join(", ")}`;
 }
 
+/** ESPN's default position id of each fitted position (the QB CV formula reads it). */
+const CV_POSITION_IDS: Readonly<Record<CvPosition, number>> = Object.freeze({
+  QB: 1,
+  RB: 2,
+  WR: 3,
+  TE: 4,
+  K: 5,
+});
+
+/** The TQB unit's position id (src/domain/league/slots.ts; the QB CV formula reads it). */
+const TQB_POSITION_ID = 15;
+
+/**
+ * The CV in effect per fitted position: a human-applied `position_cv.<POS>`, else the shipped one
+ * under the league's scoring (the QB formula reads the pass-TD value at position id 1). TQB rows
+ * are fitted as QB only when the CV in effect at TQB's id is the same (tqbFitsAsQb); otherwise
+ * withDispersion leaves them out, so "current" and the 1-sd nominal describe every QB row.
+ */
+export function currentCvOf(
+  settings: ScoringSettings | null,
+  tuned: Readonly<Record<string, number>> | null,
+): CurrentCv {
+  const out: Partial<Record<CvPosition, number | null>> = {};
+  for (const pos of CV_POSITIONS)
+    out[pos] = settings === null ? null : positionCv(pos, CV_POSITION_IDS[pos], settings, tuned);
+  return out;
+}
+
+/** Whether TQB rows share QB's CV in effect (always, once position_cv.QB is applied). */
+export function tqbFitsAsQb(
+  settings: ScoringSettings | null,
+  tuned: Readonly<Record<string, number>> | null,
+): boolean {
+  return (
+    settings === null ||
+    positionCv("TQB", TQB_POSITION_ID, settings, tuned) ===
+      positionCv("QB", CV_POSITION_IDS.QB, settings, tuned)
+  );
+}
+
+/**
+ * The store's cap on a proposal set's JSON (characters; src/store/repos/phase3.ts PROPOSAL_JSON_MAX —
+ * a test keeps the two equal).
+ */
+export const MERGED_SET_JSON_MAX = 256 * 1024;
+
+/**
+ * Roadmap C17: the set to store — the retrospective's own with the position-CV evidence merged
+ * (mergeDispersion). Never changes what the call serves; any failure stores the set as it was. The
+ * merged set is checked here as the store's put checks it (validateProposalSet and the JSON cap), so
+ * a merged set the store would refuse falls back to the original instead of reaching put and turning
+ * into the served "could not be stored" warning (review hardening; no trigger is known).
+ */
+export async function withDispersion(
+  ctx: ToolContext,
+  set: ParameterProposalSet,
+  forecasts: Parameters<typeof toDispersionRows>[0],
+  settings: ScoringSettings | null,
+): Promise<ParameterProposalSet> {
+  try {
+    const tuned = ctx.options.tuned?.values ?? null;
+    const block = await dispersionEvidence(
+      toDispersionRows(forecasts, { tqbAsQb: tqbFitsAsQb(settings, tuned) }),
+      currentCvOf(settings, tuned),
+      { pacer: ctx.pacer },
+    );
+    const merged = mergeDispersion(set, block);
+    const valid = validateProposalSet(merged);
+    if (valid === null || JSON.stringify(valid).length > MERGED_SET_JSON_MAX) return set;
+    return merged;
+  } catch {
+    return set;
+  }
+}
+
 /** E13 `espn_analyze_retrospective`. */
 export const analyzeRetrospective = defineTool({
   name: "espn_analyze_retrospective",
@@ -551,9 +642,11 @@ export const analyzeRetrospective = defineTool({
     // the proposal set (final weeks only) is persisted for a human-run `eff tune` — never applied
     // here (plan 10 C9; plan 07 E13 "propose, never apply")
     if (r.proposal_set !== null && ctx.services.parameterProposals !== undefined) {
+      // C17: the stored set gains the position-CV evidence (store and `eff tune` only)
+      const stored = await withDispersion(ctx, r.proposal_set, r.scored_forecasts, settings);
       beforeSideEffect(ctx);
       try {
-        ctx.services.parameterProposals.put(ref.league_id, r.proposal_set);
+        ctx.services.parameterProposals.put(ref.league_id, stored);
       } catch {
         warnings.push("the parameter proposal set could not be stored (the store was busy)");
       }

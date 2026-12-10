@@ -13,6 +13,8 @@
 // shrunk) matchup multipliers passed through from D5 with the near-noise evidence note, and the
 // week-17 resting flag (unmodelled [F] without a clinch/elimination data kind — research 05 §2.3,
 // §8.3). Weeks run as cooperative batches under the CPU deadline. Pure. New here.
+// Roadmap C17 Stage B: the streamer spread in each week's lineup Dist read the human-applied `position_cv.<POS>`
+// (`cv_overrides`; absent or null: the shipped table, so the served output is unchanged).
 import type { Clock } from "../clock.js";
 import { gamesOfWeek, kickoffMsOf } from "../league/schedule.js";
 import { canOccupySlot, slotClassOf, startingSeats } from "../league/slots.js";
@@ -27,6 +29,7 @@ import {
 import type { Dist } from "../scoring/types.js";
 import { FORBIDDEN, solveAssignment } from "./assignment.js";
 import { DEFAULT_CV, POSITION_CV } from "./constants.js";
+import { type CvOverrides, tunedPositionCv } from "./projection.js";
 import { loopPacer, runCooperative, type Pacer } from "./cooperative.js";
 import { ensure, ensurePlayers } from "./errors.js";
 import { type AnyStamp, collectInputs, mergeInputs, newestAsOf } from "./inputs.js";
@@ -118,6 +121,11 @@ export interface ScheduleRequest {
   readonly resting_risk_pro_team_ids?: readonly number[];
   /** The fix deadlines (each week's first kickoff); omitted → deadlines null. */
   readonly schedule?: Pick<ProSchedule, "games">;
+  /**
+   * Roadmap C17 Stage B: the applied tuned values (`tuned-parameters.json` `values`); only its
+   * `position_cv.<POS>` names are read. Absent or null: the shipped CVs (output unchanged).
+   */
+  readonly cv_overrides?: CvOverrides | null;
   readonly clock: Clock;
   readonly pacer?: Pacer;
   readonly deadline_ms?: number | null;
@@ -134,8 +142,14 @@ export interface ScheduleOutcome {
 
 const A = (text: string, revisit_trigger: string): Assumption => ({ text, revisit_trigger });
 
-const cvOf = (position: string): number =>
-  Object.hasOwn(POSITION_CV, position) ? (POSITION_CV[position] ?? DEFAULT_CV) : DEFAULT_CV;
+/**
+ * The positional CV: a human-applied `position_cv.<POS>` (roadmap C17 Stage B, via tunedPositionCv)
+ * when present and in bounds, else this module's shipped table read (unchanged — no QB pass-TD
+ * formula here, so the untuned output is byte-identical).
+ */
+const cvOf = (position: string, overrides?: CvOverrides | null): number =>
+  tunedPositionCv(position, overrides) ??
+  (Object.hasOwn(POSITION_CV, position) ? (POSITION_CV[position] ?? DEFAULT_CV) : DEFAULT_CV);
 
 /**
  * A player's typical value: his mean over every non-bye week of his projection (0 when none) — the
@@ -233,7 +247,7 @@ export function solveWeek(
 }
 
 /** The total Dist of a solved week (roster starters' Dists, streamers at a position CV, empties 0). */
-function weekDist(solve: WeekSolve): Dist {
+function weekDist(solve: WeekSolve, overrides?: CvOverrides | null): Dist {
   const members: TotalMember[] = [];
   let k = 0;
   for (const s of solve.seats) {
@@ -252,7 +266,7 @@ function weekDist(solve: WeekSolve): Dist {
         pro_team_id: null,
         points: normalDist(
           o.option.points,
-          cvOf(o.position) * Math.max(0, o.option.points),
+          cvOf(o.position, overrides) * Math.max(0, o.option.points),
           "position_cv",
         ),
       });
@@ -433,7 +447,7 @@ export async function analyzeSchedule(req: ScheduleRequest): Promise<ScheduleOut
       const p = pAlive.get(w) ?? 1;
       rows.push({
         week: w,
-        lineup_pts: weekDist(have),
+        lineup_pts: weekDist(have, req.cv_overrides),
         holes,
         bye_cluster_cost: out >= SCHEDULE.clusterMin ? round(drop, 2) : 0,
         weight: { p_alive: round(p, 4), importance: round(p, 4) },

@@ -17,6 +17,9 @@
 // whole season (rosWindow; constants.ts ESPN_ROS). Roadmap C12 Stage 2 (espn-zero.ts; design C12
 // §2): with `espn_zero_mode: "estimate"` a QUESTIONABLE first week ESPN projects at 0 is served as
 // p · μ_A · h (ProjectedWeek.espn_zero records the decision v2 reads); the default serves ESPN's 0.
+// Roadmap C17 Stage B (plan 10 §3.3 C9 re-fit; research 05 §1 step 9): `cv_overrides` carries the
+// human-applied `position_cv.<POS>` values (`eff tune --apply`); positionCv reads them before its own
+// table. Absent (the default) every CV is the shipped one, so the served output is unchanged.
 import type { Clock, Rng } from "../clock.js";
 import { GAME_DAY_WINDOW_MS } from "./types.js";
 import {
@@ -53,6 +56,7 @@ import {
   P_ACTIVE_BY_STATUS,
   P_ACTIVE_SHAPE_FLOOR,
   POSITION_CV,
+  POSITION_CV_TUNABLE,
   PROJECTION_SOURCE,
   QB_CV,
   SIMS,
@@ -219,6 +223,11 @@ export interface ProjectionRequest {
    * `espn` (the default) serves ESPN's 0 exactly as before.
    */
   readonly espn_zero_mode?: EspnZeroMode;
+  /**
+   * Roadmap C17 Stage B: the applied tuned values (`tuned-parameters.json` `values`); only the
+   * `position_cv.<POS>` names are read (positionCv). Absent or null: the shipped CVs.
+   */
+  readonly cv_overrides?: CvOverrides | null;
 }
 
 /** Samples of E1's `player_sim` simulation (one per player, the first target week). */
@@ -297,12 +306,53 @@ function qbCv(settings: ScoringSettings, positionId: number): number {
   return clamp(QB_CV.base + QB_CV.perPoint * (pts - QB_CV.refPoints), QB_CV.min, QB_CV.max);
 }
 
-/** The weekly CV of a position under the league's S (format-aware for QBs). */
+/**
+ * The applied tuned values a CV consumer reads (roadmap C17 Stage B): the `tuned-parameters.json`
+ * `values` record — only its `position_cv.<POS>` names matter here.
+ */
+export type CvOverrides = Readonly<Record<string, number>>;
+
+/** The `position_cv` key of a display position (QB and TQB share `QB`), or null when not tunable. */
+export function cvKeyOf(position: string): string | null {
+  const key = position === "TQB" ? "QB" : position;
+  return (POSITION_CV_TUNABLE.positions as readonly string[]).includes(key) ? key : null;
+}
+
+/**
+ * The human-applied CV of a position (`position_cv.<key>`), or null: no overrides, no entry (an own
+ * property only), or a value that is not a finite number within POSITION_CV_TUNABLE's bounds (never
+ * guessed — the shipped value is used).
+ */
+export function tunedPositionCv(
+  position: string,
+  overrides: CvOverrides | null | undefined,
+): number | null {
+  if (overrides === null || overrides === undefined) return null;
+  const key = cvKeyOf(position);
+  if (key === null) return null;
+  const name = `position_cv.${key}`;
+  if (!Object.hasOwn(overrides, name)) return null;
+  const v: unknown = overrides[name];
+  return typeof v === "number" &&
+    Number.isFinite(v) &&
+    v >= POSITION_CV_TUNABLE.min &&
+    v <= POSITION_CV_TUNABLE.max
+    ? v
+    : null;
+}
+
+/**
+ * The weekly CV of a position under the league's S (format-aware for QBs); a human-applied
+ * `position_cv.<POS>` in `overrides` replaces it (roadmap C17 Stage B — for a QB, the formula too).
+ */
 export function positionCv(
   position: string,
   positionId: number,
   settings: ScoringSettings,
+  overrides?: CvOverrides | null,
 ): number {
+  const tuned = tunedPositionCv(position, overrides);
+  if (tuned !== null) return tuned;
   if (position === "QB" || position === "TQB") return qbCv(settings, positionId);
   return Object.hasOwn(POSITION_CV, position) ? (POSITION_CV[position] ?? DEFAULT_CV) : DEFAULT_CV;
 }
@@ -690,7 +740,7 @@ export async function projectPlayers(req: ProjectionRequest): Promise<Projection
   // spread, and the assumption says so
   const planOf = (t: ProjectionTarget, pi: number, thin: boolean) => {
     const assumptions: Assumption[] = [];
-    const cv = positionCv(t.position, t.position_id, settings);
+    const cv = positionCv(t.position, t.position_id, settings, req.cv_overrides);
     const tr = thin ? UNREAD_TRAILING : trailingOf(t, req.season, req.week, settings);
     if (tr.skipped > 0) warnings.push(`${String(tr.skipped)} trailing lines could not be scored`);
     const cls = positionClassOf(t.position_id);
@@ -1015,7 +1065,7 @@ export async function projectPlayers(req: ProjectionRequest): Promise<Projection
               ? // C12: no sample at all — X = B·Y, so the zero mass agrees with the reported p
                 zeroInflatedGammaDist(
                   x.info.espn_zero.mean / x.info.espn_zero.p,
-                  positionCv(t.position, t.position_id, settings),
+                  positionCv(t.position, t.position_id, settings, req.cv_overrides),
                   x.info.espn_zero.p,
                   "position_cv",
                 )

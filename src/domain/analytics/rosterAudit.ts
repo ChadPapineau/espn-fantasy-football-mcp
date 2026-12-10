@@ -19,6 +19,8 @@
 // to the deadline's week by Tuesday, so the week number said "past" up to ~1.5 days early and E9 then
 // dropped the 2-for-1 trade idea and zeroed stash trade value while trades were still open. Pure.
 // New here (sib E9 is planned, not built).
+// Roadmap C17 Stage B: the droppables' ROS fallback spread read the human-applied `position_cv.<POS>`
+// (`cv_overrides`; absent or null: the shipped table, so the served output is unchanged).
 import type { Clock } from "../clock.js";
 import { auditIr, irStayStatus, type RosterSeat } from "../league/roster.js";
 import { tradeDeadlineStatus } from "../league/rules.js";
@@ -32,6 +34,7 @@ import {
 } from "../league/types.js";
 import type { Dist } from "../scoring/types.js";
 import { DEFAULT_CV, POSITION_CV } from "./constants.js";
+import { type CvOverrides, tunedPositionCv } from "./projection.js";
 import { loopPacer, runCooperativeSteps, type Pacer } from "./cooperative.js";
 import { ensure, ensurePlayers } from "./errors.js";
 import { type AnyStamp, collectInputs, mergeInputs, newestAsOf } from "./inputs.js";
@@ -159,6 +162,11 @@ export interface RosterAuditRequest {
   };
   /** The extra bench player acquired through the hidden-bench play (the designated drop). */
   readonly hidden_bench_acquired?: number | null;
+  /**
+   * Roadmap C17 Stage B: the applied tuned values (`tuned-parameters.json` `values`); only its
+   * `position_cv.<POS>` names are read. Absent or null: the shipped CVs (output unchanged).
+   */
+  readonly cv_overrides?: CvOverrides | null;
   readonly clock: Clock;
   readonly pacer?: Pacer;
   readonly deadline_ms?: number | null;
@@ -175,8 +183,14 @@ export interface RosterAuditOutcome {
 
 const A = (text: string, revisit_trigger: string): Assumption => ({ text, revisit_trigger });
 
-const cvOf = (position: string): number =>
-  Object.hasOwn(POSITION_CV, position) ? (POSITION_CV[position] ?? DEFAULT_CV) : DEFAULT_CV;
+/**
+ * The positional CV: a human-applied `position_cv.<POS>` (roadmap C17 Stage B, via tunedPositionCv)
+ * when present and in bounds, else this module's shipped table read (unchanged — no QB pass-TD
+ * formula here, so the untuned output is byte-identical).
+ */
+const cvOf = (position: string, overrides?: CvOverrides | null): number =>
+  tunedPositionCv(position, overrides) ??
+  (Object.hasOwn(POSITION_CV, position) ? (POSITION_CV[position] ?? DEFAULT_CV) : DEFAULT_CV);
 
 /** The bench template derived from streamability (research 05 §4.2; plan 10 B7's implication). */
 export function benchTemplate(
@@ -548,7 +562,11 @@ export async function analyzeRoster(req: RosterAuditRequest): Promise<RosterAudi
     if (p.ros !== null && p.ros !== undefined) return p.ros;
     const total = weeks.reduce((s, w) => s + weekMean(p, w), 0);
     const ss = weeks.reduce((s, w) => s + weekMean(p, w) ** 2, 0);
-    return normalDist(round(total, 2), round(cvOf(p.position) * Math.sqrt(ss), 2), "position_cv");
+    return normalDist(
+      round(total, 2),
+      round(cvOf(p.position, req.cv_overrides) * Math.sqrt(ss), 2),
+      "position_cv",
+    );
   };
   const droppable = bench
     .filter((p) => !stashPositive.has(p.player_id) && !positiveCuffs.has(p.player_id))

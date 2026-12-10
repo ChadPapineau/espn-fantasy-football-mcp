@@ -17,14 +17,36 @@
 // step per apply, clamped to its bounds, and made only when its loss beats the current value's
 // overall AND in both halves of the window. Also the tuned-parameters document (`eff tune --apply`
 // writes it; the projection model reads its overrides) and the apply / revert plans. Pure. New here.
+// Roadmap C17 Stage B (plan 10 §3.3 C9; research 05 §1 step 9): a fifth fit,
+//   position_cv.<POS>        — the weekly CV of QB/RB/WR/TE/K: the grid CV minimising the closed-form
+//                              Gamma CRPS of the retrospective's scored forecasts (dispersion.ts), on
+//                              the stored sums, through the same propose() gates (margin 0.005).
+// It never runs in proposeParameterChanges (the set the retrospective's `rec` and wire are built
+// from is unchanged); the tool merges it afterwards (mergeDispersion), and only into a set with NO
+// other proposal — planApply applies a whole set, so a CV move is reviewed on its own. The dispersion
+// block rides the set (validated, never hashed into `hash`; its own `dispersion_sha256`). Every
+// final-week set a C17 build stores lists `position_cv.*` evaluations (proposed or not), so a build
+// before C17 reads every such set — and a tuned document carrying `position_cv.*` — as invalid (a
+// downgrade shows "invalid" until the next retro), since an older registry does not know the names.
 import { createHash } from "node:crypto";
+import { POSITION_CV_TUNABLE } from "../analytics/constants.js";
 import type { IsoInstant, Week } from "../league/types.js";
 import type { PlayerWeekAttribution, RateName } from "./attribution.js";
 import { RATE_NAMES } from "./attribution.js";
 import { isMetricValue, stableSum } from "./metrics.js";
 import { isIsoInstant } from "./record.js";
 import {
+  CV_POSITIONS,
+  crpsArgmin,
+  dispersionSha,
+  sumsAt,
+  validateDispersion,
+} from "./dispersion.js";
+import {
   PARAMETER_NAME_RE,
+  type CvPosition,
+  type DispersionBlock,
+  type DispersionPosition,
   type ParameterChange,
   type ParameterEvaluation,
   type ParameterProposal,
@@ -64,6 +86,9 @@ export const WEIGHT_ESPN_CANDIDATES = Object.freeze([0.5, 0.75, 1] as const);
 
 /** The relative MAE gain a weight_espn move needs (overall and in both halves). */
 export const WEIGHT_ESPN_MIN_GAIN = 0.02;
+
+/** The relative mean-CRPS gain a position_cv move needs (overall and in both halves; C17). */
+export const POSITION_CV_MIN_GAIN = 0.005;
 
 /** The tunable parameters, in report order (names satisfy PARAMETER_NAME_RE). */
 export const TUNABLE_PARAMETERS: readonly TunableParameter[] = Object.freeze([
@@ -119,6 +144,20 @@ export const TUNABLE_PARAMETERS: readonly TunableParameter[] = Object.freeze([
     prior_n: 0,
     min_move: 0.25,
   },
+  // roadmap C17: evidence = active player-weeks of the position (dispersion.ts)
+  ...POSITION_CV_TUNABLE.positions.map((pos): TunableParameter => ({
+    name: `position_cv.${pos}`,
+    fit: "position_cv",
+    key: pos,
+    min: POSITION_CV_TUNABLE.min,
+    max: POSITION_CV_TUNABLE.max,
+    max_step: 0.05,
+    scale: "linear",
+    resolution: 0.005,
+    min_evidence: 150,
+    prior_n: 200,
+    min_move: 0.02,
+  })),
 ]);
 
 const REGISTRY = new Map<string, TunableParameter>(TUNABLE_PARAMETERS.map((p) => [p.name, p]));
@@ -186,7 +225,12 @@ export function shrinkStep(
     const t = current + (fitted - current) * w;
     target = Math.min(current + p.max_step, Math.max(current - p.max_step, t));
   }
-  return roundTo(p, Math.min(p.max, Math.max(p.min, target)));
+  const r = roundTo(p, Math.min(p.max, Math.max(p.min, target)));
+  // C17: a shipped CV may lie off the 0.005 grid (the QB formula's 0.391): rounding the capped target
+  // could then pass one step, which planApply refuses — step one resolution back toward it instead
+  if (p.fit === "position_cv" && !withinStep(p, current, r))
+    return roundTo(p, r - Math.sign(r - current) * p.resolution);
+  return r;
 }
 
 // --- the fits ---------------------------------------------------------------------------------------
@@ -268,7 +312,7 @@ export function currentValue(
 const mean = (xs: readonly number[]): number => (xs.length === 0 ? 0 : stableSum(xs) / xs.length);
 
 /** One fit's outcome for one parameter. */
-interface FitResult {
+export interface FitResult {
   readonly evaluation: ParameterEvaluation;
   readonly proposal: ParameterProposal | null;
 }
@@ -503,6 +547,67 @@ export function fitWeightEspn(
 
 // --- the proposal set ---------------------------------------------------------------------------------
 
+/**
+ * position_cv.<POS> (roadmap C17): the grid CV minimising the stored overall CRPS sum (ties nearest
+ * the value in effect), proposed through propose() — shrunk by n / (n + 200), capped at ±0.05, on the
+ * 0.005 grid — only when its mean CRPS beats the value in effect's by POSITION_CV_MIN_GAIN overall and
+ * in both halves (the stored per-half sums; one week: overall only). Evidence = active rows. A value
+ * the stored grid does not hold scores +∞ (never proposed).
+ */
+export function fitPositionCv(ev: DispersionPosition, position: CvPosition): FitResult {
+  const p = param(`position_cv.${position}`);
+  const items: Item<0 | 1>[] = [];
+  const ws = ev.weeks.map((w) => w.week).sort((a, b) => a - b);
+  const cut = ws.length < 2 ? null : (ws[Math.floor((ws.length - 1) / 2)] ?? null);
+  for (const w of ev.weeks)
+    for (let i = 0; i < w.n_active; i++)
+      items.push({ week: w.week, x: cut === null || w.week <= cut ? 0 : 1 });
+  const nA = items.filter((i) => i.x === 0).length;
+  const nB = items.length - nA;
+  const lossAt = (xs: readonly Item<0 | 1>[], v: number | "current"): number => {
+    const s = sumsAt(ev, v);
+    if (s === null) return Number.POSITIVE_INFINITY;
+    let a = false;
+    let b = false;
+    for (const i of xs) {
+      if (i.x === 0) a = true;
+      else b = true;
+      if (a && b) break;
+    }
+    const num = (a ? s.a : 0) + (b ? s.b : 0);
+    const den = (a ? nA : 0) + (b ? nB : 0);
+    return den > 0 ? num / den : Number.POSITIVE_INFINITY;
+  };
+  return propose(p, items, ev.current, crpsArgmin(ev), lossAt, POSITION_CV_MIN_GAIN);
+}
+
+/**
+ * The set the tool stores (roadmap C17): `set` with the dispersion block and its hash attached, the
+ * position_cv evaluations appended, and — only when `set` carries no other proposal — the position_cv
+ * proposals, the hash recomputed by the unchanged proposalHash. A block that fails validation leaves
+ * the set as it was. Pure; the set the retrospective served from is never this one.
+ */
+export function mergeDispersion(
+  set: ParameterProposalSet,
+  block: DispersionBlock,
+): ParameterProposalSet {
+  const valid = validateDispersion(block);
+  if (valid === null) return set;
+  const fits = CV_POSITIONS.map((pos) => fitPositionCv(valid.positions[pos], pos));
+  const proposals =
+    set.proposals.length === 0
+      ? fits.flatMap((r) => (r.proposal === null ? [] : [r.proposal]))
+      : [...set.proposals];
+  return {
+    ...set,
+    proposals,
+    evaluated: [...set.evaluated, ...fits.map((r) => r.evaluation)],
+    hash: proposalHash(set.season, set.week, proposals),
+    dispersion: valid,
+    dispersion_sha256: dispersionSha(valid),
+  };
+}
+
 /** Proposals the E13 wire carries (plan 07 E13 `parameter_changes_proposed` max 10). */
 export const MAX_WIRE_PROPOSALS = 10;
 
@@ -562,8 +667,12 @@ export function proposeParameterChanges(input: ProposalInput): ParameterProposal
       case "matchup_beta":
         results.push(fitMatchupBeta(input.rows, p.key ?? "", applied(p.name)));
         break;
-      default:
+      case "weight_espn":
         results.push(fitWeightEspn(input.rows, applied(p.name), input.weight_espn));
+        break;
+      default:
+        // position_cv (C17) reads the scored forecasts, not attribution rows: mergeDispersion adds it
+        break;
     }
   }
   const proposals = results.flatMap((r) => (r.proposal === null ? [] : [r.proposal]));
@@ -682,6 +791,15 @@ export function validateProposalSet(v: unknown): ParameterProposalSet | null {
   }
   // the id must be the content's: a set whose proposals were edited after hashing is refused
   if (proposalHash(s.season, s.week, proposals) !== s.hash) return null;
+  // C17: the dispersion block is carried only when it validates and matches its own hash; otherwise
+  // the block alone is dropped (the set, its proposals and its hash stand)
+  const block = Object.hasOwn(s, "dispersion") ? validateDispersion(s.dispersion) : null;
+  const carried =
+    block !== null &&
+    typeof s.dispersion_sha256 === "string" &&
+    dispersionSha(block) === s.dispersion_sha256
+      ? { dispersion: block, dispersion_sha256: s.dispersion_sha256 }
+      : {};
   return {
     schema: 1,
     created_at: s.created_at,
@@ -691,6 +809,7 @@ export function validateProposalSet(v: unknown): ParameterProposalSet | null {
     proposals,
     evaluated,
     hash: s.hash,
+    ...carried,
   };
 }
 

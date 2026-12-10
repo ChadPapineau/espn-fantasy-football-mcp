@@ -10,6 +10,8 @@
 // game whose team plays that week and who either played or carried a Questionable / Doubtful
 // designation (OUT and undesignated absences are excluded: no model could be scored on them
 // usefully) — `relevant` adds the trailing-opportunity floor of BACKTEST_V2. Pure (data in). New here.
+// Roadmap C17 Stage B: the backtest keeps the SHIPPED positional CVs (no tuned `position_cv.<POS>`):
+// it measures the model as shipped, offline, whatever an owner applied to one league.
 import { seededRng } from "../../clock.js";
 import { score } from "../../scoring/engine.js";
 import type { ScoringSettings } from "../../scoring/types.js";

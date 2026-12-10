@@ -380,6 +380,8 @@ export async function project(
     player_sim: ctx.options.toolset === "full",
     // roadmap C12: ESPN's 0 for a QUESTIONABLE first week (default `espn`: served as before)
     espn_zero_mode: ctx.options.espnZeroQ ?? "espn",
+    // roadmap C17 Stage B: the human-applied position_cv.<POS> values (none: the shipped CVs)
+    cv_overrides: ctx.options.tuned?.values ?? null,
   });
   // Phase 3 (plan 10 §3.3; plan 07 E1 → v2-opportunity): under full, the first target week of every
   // QB/RB/WR/TE whose opportunity inputs exist is served by v2 (basis player_sim; ESPN's mean stays
@@ -2310,6 +2312,8 @@ export const analyzeWaiversTool = defineTool({
       ...(args.look_ahead === undefined ? {} : { look_ahead: args.look_ahead }),
       include_drop: args.include_drop,
       settings,
+      // roadmap C17 Stage B: the human-applied position_cv.<POS> values (none: the shipped CVs)
+      cv_overrides: ctx.options.tuned?.values ?? null,
       schedule: sched?.schedule ?? null,
       kdst,
       adds_remaining: null,

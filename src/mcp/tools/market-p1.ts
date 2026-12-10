@@ -1018,6 +1018,9 @@ export function waiverBase(
     schedule: ros?.schedule ?? null,
     clock: ctx.services.clock,
     pacer: ctx.pacer,
+    // roadmap C17 Stage B: the cascade's claim verdicts spread at the same tuned position_cv as
+    // espn_analyze_waivers (none applied: the shipped CVs, so the served output is unchanged)
+    cv_overrides: ctx.options.tuned?.values ?? null,
   };
 }
 

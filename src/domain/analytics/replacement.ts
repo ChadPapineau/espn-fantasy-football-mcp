@@ -12,10 +12,13 @@
 // starter, and the format notes (the flex split, QB10 − replacement, streamable positions). Weekly
 // allocations run as cooperative batches under the CPU deadline (plan 01 §1.1). Pure. New here (the
 // sibling's E4 is planned, not built); the method is sib research 05 §2 adapted to ESPN slot ids.
+// Roadmap C17 Stage B: the VOR_ROS fallback spread and the per-player CV read the human-applied `position_cv.<POS>`
+// (`cv_overrides`; absent or null: the shipped table, so the served output is unchanged).
 import type { Clock } from "../clock.js";
 import type { BareText, RosterSlots, Week } from "../league/types.js";
 import type { Dist } from "../scoring/types.js";
 import { DEFAULT_CV, POSITION_CV } from "./constants.js";
+import { type CvOverrides, tunedPositionCv } from "./projection.js";
 import { loopPacer, runCooperative, type Pacer } from "./cooperative.js";
 import { ensure } from "./errors.js";
 import { type AnyStamp, collectInputs, mergeInputs } from "./inputs.js";
@@ -324,6 +327,11 @@ export interface ReplacementRequest {
    * `flex_allocation_trace`; `full` keeps everything. Every number a decision needs stays in both.
    */
   readonly detail?: "compact" | "full";
+  /**
+   * Roadmap C17 Stage B: the applied tuned values (`tuned-parameters.json` `values`); only its
+   * `position_cv.<POS>` names are read. Absent or null: the shipped CVs (output unchanged).
+   */
+  readonly cv_overrides?: CvOverrides | null;
   readonly clock: Clock;
   readonly pacer?: Pacer;
   readonly deadline_ms?: number | null;
@@ -346,8 +354,14 @@ export interface ReplacementOutcome {
 
 const A = (text: string, revisit_trigger: string): Assumption => ({ text, revisit_trigger });
 
-const cvOf = (position: string): number =>
-  Object.hasOwn(POSITION_CV, position) ? (POSITION_CV[position] ?? DEFAULT_CV) : DEFAULT_CV;
+/**
+ * The positional CV: a human-applied `position_cv.<POS>` (roadmap C17 Stage B, via tunedPositionCv)
+ * when present and in bounds, else this module's shipped table read (unchanged — no QB pass-TD
+ * formula here, so the untuned output is byte-identical).
+ */
+const cvOf = (position: string, overrides?: CvOverrides | null): number =>
+  tunedPositionCv(position, overrides) ??
+  (Object.hasOwn(POSITION_CV, position) ? (POSITION_CV[position] ?? DEFAULT_CV) : DEFAULT_CV);
 
 /** Per-game value over the non-bye weeks with a projection (null when none). */
 function perGame(p: ReplacementPlayer, nWeeks: number): number | null {
@@ -619,9 +633,9 @@ export async function analyzeReplacement(req: ReplacementRequest): Promise<Repla
     const vorRos =
       rosDist !== null
         ? shiftDist(rosDist, point - rosDist.mean)
-        : normalDist(point, cvOf(pos) * Math.sqrt(ss), "position_cv");
+        : normalDist(point, cvOf(pos, req.cv_overrides) * Math.sqrt(ss), "position_cv");
     const wd = p.week_dist ?? null;
-    const cv = wd !== null && wd.mean > 0 ? sigmaOf(wd) / wd.mean : cvOf(pos);
+    const cv = wd !== null && wd.mean > 0 ? sigmaOf(wd) / wd.mean : cvOf(pos, req.cv_overrides);
     const v = value ?? 0;
     const w0 = p.weeks[0];
     const s0 = stream[0]?.[pos] ?? null;

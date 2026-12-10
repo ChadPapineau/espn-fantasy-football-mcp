@@ -24,7 +24,7 @@ import {
   type ReplacementPlayer,
   type ReplacementRequest,
 } from "../../../src/domain/analytics/replacement.js";
-import { normalCdf } from "../../../src/domain/analytics/math.js";
+import { normalCdf, sigmaOf } from "../../../src/domain/analytics/math.js";
 import { buildRosterSlots } from "../../../src/domain/league/slots.js";
 import type { RosterSlots } from "../../../src/domain/league/types.js";
 import { bare, clockAndRng, dist, instantPacer, referenceSlots, steppingPacer } from "./helpers.js";
@@ -461,5 +461,50 @@ describe("analyzeReplacement", () => {
       rq({ players: pool().filter((p) => p.position !== "TE") }),
     );
     expect(thin.warnings.some((w) => w.includes("runs out before the baseline at TE"))).toBe(true);
+  });
+});
+
+// Roadmap C17 Stage B (review finding: replacement/schedule/roster read the raw table): a
+// human-applied position_cv.<POS> reaches E4's VOR_ROS fallback spread; with none applied the data
+// is byte-identical to the shipped answer.
+describe("analyzeReplacement cv_overrides (roadmap C17 Stage B)", () => {
+  const inert: readonly (Record<string, number> | null | undefined)[] = [
+    undefined,
+    null,
+    {},
+    { "shrink_k.yards_per_target": 50 },
+    { "position_cv.D/ST": 0.9 },
+    { "position_cv.RB": 5 },
+    { "position_cv.WR": Number.NaN },
+  ];
+  it("none applied (absent, null, empty, unrelated, out of bounds): byte-identical data", async () => {
+    const base = JSON.stringify((await analyzeReplacement(rq({ detail: "full" }))).data);
+    for (const cv of inert)
+      expect(
+        JSON.stringify(
+          (
+            await analyzeReplacement(
+              rq({ detail: "full", ...(cv === undefined ? {} : { cv_overrides: cv }) }),
+            )
+          ).data,
+        ),
+      ).toBe(base);
+  });
+  it("position_cv.RB widens every RB's VOR_ROS fallback and nothing else", async () => {
+    const a = (await analyzeReplacement(rq({ detail: "full" }))).data.players;
+    const b = (
+      await analyzeReplacement(rq({ detail: "full", cv_overrides: { "position_cv.RB": 1.2 } }))
+    ).data.players;
+    expect(b.map((p) => p.player_id)).toEqual(a.map((p) => p.player_id));
+    let widened = 0;
+    a.forEach((p, i) => {
+      const q = b[i];
+      expect(q?.vor_ros.mean).toBe(p.vor_ros.mean);
+      if (p.position === "RB") {
+        expect(sigmaOf(q?.vor_ros ?? p.vor_ros)).toBeGreaterThan(sigmaOf(p.vor_ros));
+        widened += 1;
+      } else expect(q).toEqual(p);
+    });
+    expect(widened).toBeGreaterThan(0);
   });
 });

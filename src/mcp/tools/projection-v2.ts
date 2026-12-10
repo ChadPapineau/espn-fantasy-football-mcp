@@ -560,6 +560,8 @@ export async function runV2(
     matchup,
     params: tuned.params,
     weight_espn: weightEspnOf(ctx),
+    // roadmap C17 Stage B: human-applied position_cv.<POS> (none applied: absent, as before)
+    ...(Object.keys(tuned.cv_overrides).length === 0 ? {} : { cv_overrides: tuned.cv_overrides }),
     n_sims: o.n_sims ?? V2_SIMS.default,
     clock: ctx.services.clock,
     pacer: ctx.pacer,

@@ -30,6 +30,18 @@ export const POSITION_CV: Readonly<Record<string, number>> = Object.freeze({
 export const DEFAULT_CV = 0.65;
 
 /**
+ * Roadmap C17 (plan 10 §3.3 C9 re-fit; research 05 §1 step 9): the positions whose weekly CV
+ * `eff tune` may re-fit (`position_cv.<key>`; QB and TQB share `QB`; D/ST is not fitted) and the
+ * bounds a tuned value must lie in. A tuned QB value replaces the format-aware QB_CV formula and its
+ * [0.3, 0.5] clamp; these bounds apply instead.
+ */
+export const POSITION_CV_TUNABLE = Object.freeze({
+  positions: Object.freeze(["QB", "RB", "WR", "TE", "K"] as const),
+  min: 0.2,
+  max: 1.2,
+});
+
+/**
  * QB weekly CV moves with the pass-TD value (research 05 §3.2 [V-data]: top-12 QBs 0.391 / 0.401 /
  * 0.411 at 4 / 5 / 6 points, 2025): cv = base + perPoint × (pass_td points − refPoints), clamped.
  */

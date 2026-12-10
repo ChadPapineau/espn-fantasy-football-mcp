@@ -4,6 +4,9 @@
 // the retrospective scores (ESPN's mean widened by the SAME position-CV rule E1 uses — "beat ESPN's
 // mean-only projection given a positional-CV distribution"); and the shipped `weight_espn` that makes
 // the "start by ESPN projection" baseline uninformative in v1 (plan 07 E13; R2 nit 2). Pure. New here.
+// Roadmap C17 Stage B: the comparator's CV takes a human-applied `position_cv.<POS>` (optional), so
+// these helpers agree with the comparator E13 serves. No src caller uses them today: the served
+// comparator is computed inline in src/mcp/tools/retro-p3.ts, which threads the tuned values itself.
 import type { Alternative } from "../reclog/types.js";
 import type {
   ComparatorProbability,
@@ -13,7 +16,7 @@ import type {
 import type { Week } from "../league/types.js";
 import type { Dist, ScoringSettings } from "../scoring/types.js";
 import { gammaDist, normalDist, sigmaOf } from "./math.js";
-import { positionCv, type ProjectedPlayer } from "./projection.js";
+import { positionCv, type CvOverrides, type ProjectedPlayer } from "./projection.js";
 import {
   WEIGHT_ESPN_V1,
   type LineupData,
@@ -34,15 +37,19 @@ export function espnBaselineInformative(weightEspn: number = SHIPPED_WEIGHT_ESPN
   return Number.isFinite(weightEspn) && weightEspn < 1;
 }
 
-/** ESPN's projection as the retrospective's comparator Dist (E1's position-CV rule, no sampling). */
+/**
+ * ESPN's projection as the retrospective's comparator Dist (E1's position-CV rule, no sampling;
+ * roadmap C17 Stage B: a human-applied `position_cv.<POS>` in `overrides` is that rule's CV too).
+ */
 export function espnComparatorDist(
   espnMean: number | null,
   position: string,
   positionId: number,
   settings: ScoringSettings,
+  overrides?: CvOverrides | null,
 ): Dist | null {
   if (espnMean === null || !Number.isFinite(espnMean)) return null;
-  return gammaDist(espnMean, positionCv(position, positionId, settings), "position_cv");
+  return gammaDist(espnMean, positionCv(position, positionId, settings, overrides), "position_cv");
 }
 
 /**
@@ -55,6 +62,7 @@ export function playerForecastOf(
   week: Week,
   outcome: number | null,
   settings: ScoringSettings,
+  overrides?: CvOverrides | null,
 ): PlayerForecast | null {
   const w = p.weeks.find((x) => x.week === week);
   if (w === undefined || outcome === null || !Number.isFinite(outcome)) return null;
@@ -64,7 +72,7 @@ export function playerForecastOf(
     position: p.target.position,
     ours: w.dist,
     ours_samples: null,
-    espn: espnComparatorDist(w.espn, p.target.position, p.target.position_id, settings),
+    espn: espnComparatorDist(w.espn, p.target.position, p.target.position_id, settings, overrides),
     outcome,
   };
 }

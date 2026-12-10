@@ -31,9 +31,19 @@ import {
   steppingPacer,
 } from "../domain/analytics/helpers.js";
 import { datasetDir, storePath } from "../../src/config/paths.js";
-import { clearMatchupMemo } from "../../src/mcp/tools/projection-v2.js";
+import { SERVED_DIST_KEY, clearMatchupMemo } from "../../src/mcp/tools/projection-v2.js";
+import type { TunedOverrides } from "../../src/mcp/services.js";
 import { seedDatasets } from "../integration/helpers/seed.js";
-import { ESPN_FIXTURES, ROOT, SEASON, T0, connect, makeWorld } from "../mcp/helpers/world.js";
+import { gammaDist } from "../../src/domain/analytics/math.js";
+import {
+  ESPN_FIXTURES,
+  ROOT,
+  SEASON,
+  T0,
+  connect,
+  makeWorld,
+  type World,
+} from "../mcp/helpers/world.js";
 
 /** The committed golden file. */
 export const OUTPUT_NEUTRAL_PATH = path.join(ROOT, "fixtures", "golden", "output-neutral.json");
@@ -65,7 +75,33 @@ export interface OutputNeutralGolden {
    * datasets seeded — the tools EFF_INTEGRITY hooks.
    */
   readonly roster_calls: Record<string, string>;
+  /**
+   * Roadmap C17: espn_analyze_retrospective on fx-10h week 4 (a final week) with a pre-lock served
+   * projection stored for every box-score player of weeks 1–4 — the evidence the position-CV fit
+   * reads, sized so a position_cv proposal is made — under core and full.
+   */
+  readonly retro_calls: Record<string, string>;
+  /**
+   * Roadmap C17 Stage B (review follow-up): the E1-fed calls under `full` and the roster calls with
+   * a tuned document that holds no position_cv but does change the served output (weight_espn 0.8,
+   * TUNED_NO_CV) — the position-CV threading must leave a doc that alters other parameters as it was.
+   */
+  readonly tuned_calls: {
+    readonly projection_full: Record<string, string>;
+    readonly roster: Record<string, string>;
+    /**
+     * espn_analyze_retrospective (RETRO_CALLS) with the same document: retro-p3 threads the tuned
+     * values into the ESPN comparator's positionCv, and a document with no position_cv must leave it.
+     */
+    readonly retro: Record<string, string>;
+  };
 }
+
+/** A tuned document with no position_cv that the served output does read (weight_espn). */
+export const TUNED_NO_CV: TunedOverrides = Object.freeze({
+  values: Object.freeze({ weight_espn: 0.8 }),
+  updated_at: "2026-10-01T00:00:00.000Z",
+});
 
 /**
  * `sha256:<hex>`: the prefix keeps a digest stored under a key like `espn_check_auth` from reading
@@ -564,6 +600,7 @@ export async function projectionCallTexts(
   toolset: "core" | "full",
   env: Record<string, string> = {},
   extra: ReadonlySet<string> = AGE_KEYS,
+  tuned: TunedOverrides | null = null,
 ): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   for (const m of PROJECTION_CALLS) {
@@ -591,7 +628,9 @@ export async function projectionCallTexts(
       });
       world.store.reopenChangedDatasets();
       clearMatchupMemo();
-      const c = await connect(world, { options: { toolset, cpuDeadlineMs: null } });
+      const c = await connect(world, {
+        options: { toolset, cpuDeadlineMs: null, ...(tuned === null ? {} : { tuned }) },
+      });
       try {
         const r = await c.client.callTool(
           { name: m.tool, arguments: m.args },
@@ -735,6 +774,7 @@ export const ROSTER_CALLS: readonly {
 export async function rosterCallTexts(
   env: Record<string, string> = {},
   extra: ReadonlySet<string> = ROSTER_MASK,
+  tuned: TunedOverrides | null = null,
 ): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   const dir = path.join(ESPN_FIXTURES, "fx-10h");
@@ -763,7 +803,9 @@ export async function rosterCallTexts(
           .map((e) => ({ player_id: e.player.ref.id, position: e.player.position }))
           .sort((a, b) => a.player_id - b.player_id);
       const probe: RosterProbe = { mine: await rows(2), team3: await rows(3) };
-      const c = await connect(world, { options: { toolset: "full", cpuDeadlineMs: null } });
+      const c = await connect(world, {
+        options: { toolset: "full", cpuDeadlineMs: null, ...(tuned === null ? {} : { tuned }) },
+      });
       try {
         const r = await c.client.callTool(
           { name: m.tool, arguments: m.args(probe) },
@@ -797,6 +839,112 @@ function maskResultPaths(r: unknown, paths: readonly (readonly string[])[]): unk
   };
 }
 
+// --- the retrospective (roadmap C17: the position-CV fit runs after the served answer is final) ------
+
+/** The retrospective calls the golden holds (toolset, arguments). */
+export const RETRO_CALLS: readonly {
+  readonly name: string;
+  readonly toolset: "core" | "full";
+  readonly args: Record<string, unknown>;
+}[] = [
+  { name: "E13 fx-10h week 4 core", toolset: "core", args: { week: 4 } },
+  { name: "E13 fx-10h week 4 full", toolset: "full", args: { week: 4 } },
+  { name: "E13 fx-10h week 4 min_n 1 full", toolset: "full", args: { week: 4, min_n: 1 } },
+];
+
+/** The instant every seeded projection was made (before fx-10h week 1's first kickoff). */
+export const RETRO_SEEDED_AT = "2026-09-01T12:00:00.000Z";
+
+/**
+ * Seeds, for every box-score player of fx-10h weeks 1–4 with a final line, a `v1-ensemble`
+ * projection stored before kickoff with an empty expectation (no attribution row: no other parameter
+ * can be proposed) and a served `position_cv` Dist centred on |his points| + 1 with CV 0.6 — a mean so
+ * informative that the position-CV fit proposes a narrower CV wherever its evidence suffices. Uses
+ * only the store's projection port and the served-Dist trace key, unchanged since before C17.
+ */
+export async function seedRetroProjections(world: World): Promise<number> {
+  const ref = world.services.league;
+  let n = 0;
+  for (let w = 1; w <= 4; w++) {
+    const boxes = (await world.services.platform.getBoxScores(ref, w)).value;
+    for (const m of boxes)
+      for (const side of [m.home, m.away])
+        for (const e of side?.entries ?? []) {
+          const y = e.actual?.applied_total ?? null;
+          if (y === null || e.player.ref.id <= 0) continue;
+          const mean = Math.round((Math.abs(y) + 1) * 100) / 100;
+          const r = world.store.repos.projections.put({
+            player_id: e.player.ref.id,
+            gsis_id: null,
+            season: SEASON,
+            week: w,
+            model_version: "v1-ensemble",
+            made_at: RETRO_SEEDED_AT,
+            inputs_as_of: RETRO_SEEDED_AT,
+            expectation: {},
+            samples: [],
+            p_active: 1,
+            reported_mean: mean,
+            trace: { [SERVED_DIST_KEY]: gammaDist(mean, 0.6, "position_cv") },
+          });
+          if (r.written) n += 1;
+        }
+  }
+  return n;
+}
+
+/**
+ * Each RETRO_CALLS whole result in a world of its own (fx-10h, its clock, team 2, the datasets seeded,
+ * the projections seeded), serialised, by name. `inspect` sees the world after each call (the stored
+ * proposal set) before it is cleaned up.
+ */
+export async function retroCallTexts(
+  env: Record<string, string> = {},
+  inspect?: (name: string, world: World) => void,
+  tuned: TunedOverrides | null = null,
+): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const dir = path.join(ESPN_FIXTURES, "fx-10h");
+  const at = toIso(derivedLeagueClock(dir) ?? Date.parse(T0));
+  for (const m of RETRO_CALLS) {
+    const world = await makeWorld({
+      env: { EFF_TOOLSET: m.toolset, EFF_FIXTURE_DIR: dir, ...env },
+      teamId: 2,
+      clock: at,
+      publishEspn: false,
+    });
+    try {
+      await seedDatasets(world.store, {
+        storePath: storePath(world.cache),
+        datasetDir: datasetDir(world.cache),
+        cache: world.cache,
+        clock: world.clock,
+        season: SEASON,
+        fixtureDir: dir,
+      });
+      world.store.reopenChangedDatasets();
+      clearMatchupMemo();
+      if ((await seedRetroProjections(world)) < 300) throw new Error("retro seed: too few rows");
+      const c = await connect(world, {
+        options: { toolset: m.toolset, cpuDeadlineMs: null, ...(tuned === null ? {} : { tuned }) },
+      });
+      try {
+        const r = await c.client.callTool(
+          { name: "espn_analyze_retrospective", arguments: m.args },
+          { timeout: 300_000 },
+        );
+        out[m.name] = resultText(m.name, r, AGE_KEYS);
+      } finally {
+        await c.close();
+      }
+      inspect?.(m.name, world);
+    } finally {
+      world.cleanup();
+    }
+  }
+  return out;
+}
+
 export const hashAll = (m: Record<string, string>): Record<string, string> =>
   Object.fromEntries(Object.entries(m).map(([k, v]) => [k, sha256(v)]));
 
@@ -804,7 +952,7 @@ export const hashAll = (m: Record<string, string>): Record<string, string> =>
 export async function buildOutputNeutral(): Promise<OutputNeutralGolden> {
   return {
     $comment:
-      "Changelog §R21, R21-1: sha256 of the served bytes an output-neutral src/ change must keep — tools/list per tool (core, full), the prompts, resources and resource-template lists and every listed resource's contents (core, full), espn_analyze_matchup whole fixture results (every content block, structuredContent and isError; as_of, fetched_at and request_id masked), E3 pre/live domain outcomes and (roadmap C12) the E1-fed tool results with the nflverse fixtures published — espn_project_players and espn_analyze_lineup (core, full); espn_analyze_matchup, espn_analyze_roster, espn_analyze_schedule and espn_analyze_waivers with value_source ensemble (full); and espn_get_roster (core, full) as a control E1 does not feed — with the datasets' age_s also masked. The C12 digests were computed by these helpers on a git-archive tree of 6280aae (before C12 changed src/). Roadmap C7 Stage B adds roster_calls: every other tool that reads the league's rosters (espn_get_roster all and team, espn_analyze_waivers default and by position, espn_analyze_trade, espn_analyze_injury_cascade, espn_analyze_evidence, espn_analyze_league_activity, espn_analyze_matchup season, espn_analyze_replacement, espn_get_player_outlook, espn_get_live_scoreboard, espn_get_injuries, espn_get_player_usage) under full on fx-10h with the datasets seeded, age_s and E11's clock-derived data.window (by path) masked; computed by these helpers on a git-archive tree of 3c1e296 (before C7 changed src/). Written by tests/golden/freeze-output-neutral.ts from the committed code; compared by tests/golden/output-neutral.test.ts. Re-freeze only with a change that is meant to alter the served output (it re-opens Lane 2).",
+      "Changelog §R21, R21-1: sha256 of the served bytes an output-neutral src/ change must keep — tools/list per tool (core, full), the prompts, resources and resource-template lists and every listed resource's contents (core, full), espn_analyze_matchup whole fixture results (every content block, structuredContent and isError; as_of, fetched_at and request_id masked), E3 pre/live domain outcomes and (roadmap C12) the E1-fed tool results with the nflverse fixtures published — espn_project_players and espn_analyze_lineup (core, full); espn_analyze_matchup, espn_analyze_roster, espn_analyze_schedule and espn_analyze_waivers with value_source ensemble (full); and espn_get_roster (core, full) as a control E1 does not feed — with the datasets' age_s also masked. The C12 digests were computed by these helpers on a git-archive tree of 6280aae (before C12 changed src/). Roadmap C7 Stage B adds roster_calls: every other tool that reads the league's rosters (espn_get_roster all and team, espn_analyze_waivers default and by position, espn_analyze_trade, espn_analyze_injury_cascade, espn_analyze_evidence, espn_analyze_league_activity, espn_analyze_matchup season, espn_analyze_replacement, espn_get_player_outlook, espn_get_live_scoreboard, espn_get_injuries, espn_get_player_usage) under full on fx-10h with the datasets seeded, age_s and E11's clock-derived data.window (by path) masked; computed by these helpers on a git-archive tree of 3c1e296 (before C7 changed src/). Roadmap C17 adds retro_calls: espn_analyze_retrospective on fx-10h week 4 (core and full; and min_n 1 under full) with the datasets seeded and a pre-lock served position_cv projection stored for every box-score player of weeks 1-4 (enough evidence that the position-CV fit proposes position_cv.RB and .WR into the stored set), age_s masked; computed by these helpers on a git-archive tree of 75606ac (before C17 changed src/). Roadmap C17 Stage B adds tuned_calls: the E1-fed calls under full and the roster calls with a tuned document holding weight_espn 0.8 and no position_cv (TUNED_NO_CV), and espn_analyze_retrospective (the retro_calls set) with the same document, computed by these helpers on the same 75606ac tree. Written by tests/golden/freeze-output-neutral.ts from the committed code (the C12, C7 and C17 blocks above were computed on the git-archive trees named; a plain re-freeze recomputes every block from the code it runs on); compared by tests/golden/output-neutral.test.ts. Re-freeze only with a change that is meant to alter the served output (it re-opens Lane 2).",
     tools_list: { core: await toolsList("core"), full: await toolsList("full") },
     server_lists: { core: await serverLists("core"), full: await serverLists("full") },
     matchup_calls: hashAll(await matchupCallTexts()),
@@ -814,5 +962,11 @@ export async function buildOutputNeutral(): Promise<OutputNeutralGolden> {
       full: hashAll(await projectionCallTexts("full")),
     },
     roster_calls: hashAll(await rosterCallTexts()),
+    retro_calls: hashAll(await retroCallTexts()),
+    tuned_calls: {
+      projection_full: hashAll(await projectionCallTexts("full", {}, AGE_KEYS, TUNED_NO_CV)),
+      roster: hashAll(await rosterCallTexts({}, ROSTER_MASK, TUNED_NO_CV)),
+      retro: hashAll(await retroCallTexts({}, undefined, TUNED_NO_CV)),
+    },
   };
 }

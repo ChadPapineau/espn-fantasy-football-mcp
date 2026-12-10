@@ -120,6 +120,36 @@ output-neutral stage that can land under R21-1, and their output changes wait fo
   forced the rosters only) and a stale-cache pool re-read is said as the outage; the live
   scoreboard says a fault under `warn` as not re-read (the budget), per design §3 step 4; the X1
   fixture guard reads the `projection_ros` pages the tools read; an S4/S5 join test.
+- 2026-12-09: C17 Stages A and B landed on `build/roadmap-neutral`. Stage A: on a final week the
+  retrospective's stored proposal set gains the position-CV evidence (`src/domain/reclog/dispersion.ts`:
+  closed-form Gamma CRPS sums per position and half on a coarse-to-fine grid, computed in cooperative
+  steps, and p10–p90 and 1-sd coverage counts), with its own `dispersion_sha256`; `proposalHash` is
+  unchanged. `eff tune` prints it (Wilson and week-clustered intervals) and `--json` adds `dispersion`.
+  Stage B: `position_cv.QB/RB/WR/TE/K` in the registry; proposals are merged only into a set with no other
+  proposal, and `eff tune --apply` applies them; an applied value reaches v1, v2's fallback, E5, E7's
+  claim verdicts, E4 (replacement), E8 (schedule), E9 (roster audit) and the retrospective's ESPN comparator (retro-p3's
+  inline call; the backtest keeps the shipped values). The golden's new `retro_calls` (computed on
+  75606ac) and everything else it holds stay byte-identical. Note: every final-week set stored by a C17
+  build lists `position_cv.*` evaluations, so a build before C17 reads each such set, and a tuned document
+  carrying `position_cv.*`, as invalid (a downgrade shows "invalid" until the next retro). Stages C (retro
+  `coverage_1sd` fields) and D (the disagreement term) are deferred.
+- 2026-12-09: C17 review fixes: E4, E8 and E9 read the applied `position_cv` (byte-identical with none
+  applied, tested); the stored set is re-validated before put; no argmin for a position without active
+  rows; no 1-sd verdict when the CV in effect is unknown. Follow-up: E13 now runs the dispersion fit on
+  the response path (paced, no output change); measuring or moving it is open.
+- 2026-12-09: C17 second review fixes: the injury cascade's claim evaluation (E7, `waiverBase`) reads the
+  applied `position_cv` like E5 (byte-identical with none applied, tested); the active-rows 1-sd nominal
+  is the conditional Gamma's (p = 1), not the mixture's; the E4/E8/E9 test now checks every engine site
+  per tool; the golden adds `tuned_calls` (a `weight_espn`-only tuned document, frozen on 75606ac) and
+  checks a `shrink_k`-only document against the untuned digests. The fit measured about 50 ms of CPU at
+  2,000 rows (a test caps it at 1 s); nothing in E13 reads the CPU deadline after it.
+- 2026-12-10: C17 third review fixes: the stored dispersion rows are sorted canonically before any
+  sum, so the block and `dispersion_sha256` no longer depend on row order (exact, property-tested);
+  TQB rows join the QB fit only when the CV in effect at TQB's position id equals QB's (else counted
+  under `position`); the golden's `tuned_calls` adds the retrospective with the `weight_espn`-only
+  document (frozen on 75606ac, equal to `retro_calls`). Noted: an applied `position_cv` changes the
+  retrospective's `crps_espn` for weeks served before the apply, and the coverage nominal and the
+  CRPS at "current" use the CV in effect at retro time, not each row's served CV.
 
 **The Yahoo season-fresh port (R21-4; the companion reuse plan).** Batch P2, the off-season "season-fresh
 core", before the 2027 preseason: the game calendar and season model (preseason, regular, postseason and

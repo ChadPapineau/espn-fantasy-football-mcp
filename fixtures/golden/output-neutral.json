@@ -1,5 +1,5 @@
 {
-  "$comment": "Changelog §R21, R21-1: sha256 of the served bytes an output-neutral src/ change must keep — tools/list per tool (core, full), the prompts, resources and resource-template lists and every listed resource's contents (core, full), espn_analyze_matchup whole fixture results (every content block, structuredContent and isError; as_of, fetched_at and request_id masked), E3 pre/live domain outcomes and (roadmap C12) the E1-fed tool results with the nflverse fixtures published — espn_project_players and espn_analyze_lineup (core, full); espn_analyze_matchup, espn_analyze_roster, espn_analyze_schedule and espn_analyze_waivers with value_source ensemble (full); and espn_get_roster (core, full) as a control E1 does not feed — with the datasets' age_s also masked. The C12 digests were computed by these helpers on a git-archive tree of 6280aae (before C12 changed src/). Roadmap C7 Stage B adds roster_calls: every other tool that reads the league's rosters (espn_get_roster all and team, espn_analyze_waivers default and by position, espn_analyze_trade, espn_analyze_injury_cascade, espn_analyze_evidence, espn_analyze_league_activity, espn_analyze_matchup season, espn_analyze_replacement, espn_get_player_outlook, espn_get_live_scoreboard, espn_get_injuries, espn_get_player_usage) under full on fx-10h with the datasets seeded, age_s and E11's clock-derived data.window (by path) masked; computed by these helpers on a git-archive tree of 3c1e296 (before C7 changed src/). Written by tests/golden/freeze-output-neutral.ts from the committed code; compared by tests/golden/output-neutral.test.ts. Re-freeze only with a change that is meant to alter the served output (it re-opens Lane 2).",
+  "$comment": "Changelog §R21, R21-1: sha256 of the served bytes an output-neutral src/ change must keep — tools/list per tool (core, full), the prompts, resources and resource-template lists and every listed resource's contents (core, full), espn_analyze_matchup whole fixture results (every content block, structuredContent and isError; as_of, fetched_at and request_id masked), E3 pre/live domain outcomes and (roadmap C12) the E1-fed tool results with the nflverse fixtures published — espn_project_players and espn_analyze_lineup (core, full); espn_analyze_matchup, espn_analyze_roster, espn_analyze_schedule and espn_analyze_waivers with value_source ensemble (full); and espn_get_roster (core, full) as a control E1 does not feed — with the datasets' age_s also masked. The C12 digests were computed by these helpers on a git-archive tree of 6280aae (before C12 changed src/). Roadmap C7 Stage B adds roster_calls: every other tool that reads the league's rosters (espn_get_roster all and team, espn_analyze_waivers default and by position, espn_analyze_trade, espn_analyze_injury_cascade, espn_analyze_evidence, espn_analyze_league_activity, espn_analyze_matchup season, espn_analyze_replacement, espn_get_player_outlook, espn_get_live_scoreboard, espn_get_injuries, espn_get_player_usage) under full on fx-10h with the datasets seeded, age_s and E11's clock-derived data.window (by path) masked; computed by these helpers on a git-archive tree of 3c1e296 (before C7 changed src/). Roadmap C17 adds retro_calls: espn_analyze_retrospective on fx-10h week 4 (core and full; and min_n 1 under full) with the datasets seeded and a pre-lock served position_cv projection stored for every box-score player of weeks 1-4 (enough evidence that the position-CV fit proposes position_cv.RB and .WR into the stored set), age_s masked; computed by these helpers on a git-archive tree of 75606ac (before C17 changed src/). Roadmap C17 Stage B adds tuned_calls: the E1-fed calls under full and the roster calls with a tuned document holding weight_espn 0.8 and no position_cv (TUNED_NO_CV), and espn_analyze_retrospective (the retro_calls set) with the same document, computed by these helpers on the same 75606ac tree. Written by tests/golden/freeze-output-neutral.ts from the committed code (the C12, C7 and C17 blocks above were computed on the git-archive trees named; a plain re-freeze recomputes every block from the code it runs on); compared by tests/golden/output-neutral.test.ts. Re-freeze only with a change that is meant to alter the served output (it re-opens Lane 2).",
   "tools_list": {
     "core": {
       "espn_get_league": "sha256:6783d7936db2622eb3b583c6477bcd65f80aaf2c1f213e16489e3a458bb9142c",
@@ -144,5 +144,47 @@
     "A4 live scoreboard": "sha256:947acd86b82817aaad2239c3cf0dc505d861f7ba517fc066de9a572de86387f9",
     "D2 injuries my roster": "sha256:2206b63a7bd36ebb0f47025b9a8d20584067f61298f4156f7cf610660e4d8709",
     "D1 player usage team 2": "sha256:7f5ff31226602532884283911f7e91a00f956f37a1167ae0e5ac4d5ee6ef6e81"
+  },
+  "retro_calls": {
+    "E13 fx-10h week 4 core": "sha256:75f7ed1e06b08bc61b3232c788c772fccf5c64fb1c9ce8672344365b9516aff7",
+    "E13 fx-10h week 4 full": "sha256:75f7ed1e06b08bc61b3232c788c772fccf5c64fb1c9ce8672344365b9516aff7",
+    "E13 fx-10h week 4 min_n 1 full": "sha256:913c05dc63c31acd253dd0cb24dc4bed6a452328f77d5ea8ee84fab5540d5ff4"
+  },
+  "tuned_calls": {
+    "projection_full": {
+      "E1 fx-10h week": "sha256:74427c40d5da0be7f11e4f0e843dcf8d11f57d0ea543d9b3bf6a993a12e66444",
+      "E1 fx-10h ros": "sha256:b9819a168f3ce5a45ff5c058a55fbf275b70b3e5c953fa2b0347c0fe32d49b26",
+      "E1 fx-10h questionable-late week": "sha256:e4fd4e154cd381cf79d5def075243babb0af1f7ca0ba74892b5720f501947fd5",
+      "E1 league-a week": "sha256:0231156c77cb72f073d687a1b724a40074ec6d34e620e99c2d0f661e5cfb5222",
+      "E2 fx-10h": "sha256:1593131f0e18b130ef43506e588c5fa40823a5dc6764344463229f6478bcbc73",
+      "E2 fx-10h questionable-late": "sha256:c26c3bfbd34d06e55dfb36dac5ee808e29aab7f9827ff04ce5d19f60eeb3b85b",
+      "roster fx-10h week 5": "sha256:435cee62a2ec6692c966f156d6f1e33ad2ea225bb1c603900120b65a6bcf99e3",
+      "E3 fx-10h pre mc": "sha256:965c46336193717c7fa615341d8411c09f682c7956a51674d43485aaaa3ebaf5",
+      "E3 fx-10h questionable-late pre mc": "sha256:deaa77ac7e6c67d3dfbb28a34d5edd321384ba0b34562a1bbc24e7b70717cb86",
+      "P1 roster analysis fx-10h questionable-late": "sha256:6bbfd34c3e1a667483fb68f547fc1c89d47121122e916876eed9ae9db7575d0f",
+      "P1 schedule fx-10h questionable-late weeks 5-7": "sha256:e73a42f2db82b173a7f7e6835a8fc9a134b018f77e0fd1a374b692ae0ac0ac2b",
+      "E9 waivers ensemble fx-10h questionable-late": "sha256:787c0b720820e2fec542e751bd3b0d5218e7f7757a9c6985ac76d1230022acd8"
+    },
+    "roster": {
+      "B1 roster all": "sha256:c7792c8c85c8544d6ab777b9bde96d2029ff5af92f0b99cc05f4c509a51705a3",
+      "B1 roster team 3": "sha256:72652a831af8716afd190ce8bd1a616550549ce4c9af1be4e770a4fb00f9b6c0",
+      "E5 waivers default": "sha256:4d788b3fc3fe20922e0a4029634b871e3632596fddb29495d45c9a7044d91177",
+      "E5 waivers RB WR": "sha256:c97860ecd6bd5d0d675eb9d437678c2ff6aea775a6f33f25c845d1197ced2919",
+      "E6 trade offer": "sha256:70e53faff772fcce57ef868ee8d08cfed1b792d2e943db80cd3be01bee6d828a",
+      "E7 injury cascade": "sha256:64dd3c852ba3b50ee1db091975f19432f91dc42688234b8043aceb2c909f0461",
+      "E10 evidence": "sha256:37795d7e6ad834dbc6237f0a4cbeb8750bcb2c15cdc2f462ffb0c93214f47290",
+      "E11 league activity": "sha256:050fa3fb234a212b7fb2edb6ba7e5026909560096af516bed6ac2d24c5bc779b",
+      "E3 season": "sha256:8975ad31a255bac54c5530867bf003eb37f072d6cc0f45269d0c3c1521624eae",
+      "E4 replacement ros": "sha256:3d27a98e9aba622a862596d0d4aff64623178dfe85e4a9eaaceea7e381f08188",
+      "C4 outlook team": "sha256:f758fe18232c0f9de6eca4abd3f133674ba65fc98a6f7ddd220552289b0ab142",
+      "A4 live scoreboard": "sha256:947acd86b82817aaad2239c3cf0dc505d861f7ba517fc066de9a572de86387f9",
+      "D2 injuries my roster": "sha256:2206b63a7bd36ebb0f47025b9a8d20584067f61298f4156f7cf610660e4d8709",
+      "D1 player usage team 2": "sha256:7f5ff31226602532884283911f7e91a00f956f37a1167ae0e5ac4d5ee6ef6e81"
+    },
+    "retro": {
+      "E13 fx-10h week 4 core": "sha256:75f7ed1e06b08bc61b3232c788c772fccf5c64fb1c9ce8672344365b9516aff7",
+      "E13 fx-10h week 4 full": "sha256:75f7ed1e06b08bc61b3232c788c772fccf5c64fb1c9ce8672344365b9516aff7",
+      "E13 fx-10h week 4 min_n 1 full": "sha256:913c05dc63c31acd253dd0cb24dc4bed6a452328f77d5ea8ee84fab5540d5ff4"
+    }
   }
 }

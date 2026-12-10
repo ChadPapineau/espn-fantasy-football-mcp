@@ -317,8 +317,12 @@ export interface ParameterChange {
 export const PARAMETER_NAME_RE =
   /^(?=.{1,40}$)[a-z][a-z0-9_]{0,23}(?:\.[A-Za-z][A-Za-z0-9_]{0,23})?$/;
 
-/** How a parameter is re-fitted (src/domain/reclog/tune.ts). */
-export type TuneFitKind = "ewm_half_life" | "shrinkage_k" | "matchup_beta" | "weight_espn";
+/**
+ * How a parameter is re-fitted (src/domain/reclog/tune.ts). `position_cv` (roadmap C17): the weekly
+ * CV of a position, by closed-form Gamma CRPS over the scored forecasts (src/domain/reclog/dispersion.ts).
+ */
+export type TuneFitKind =
+  "ewm_half_life" | "shrinkage_k" | "matchup_beta" | "weight_espn" | "position_cv";
 
 /** Why a tunable parameter was or was not proposed this week. */
 export type ProposalOutcome =
@@ -361,6 +365,94 @@ export interface ParameterProposalSet {
   readonly evaluated: readonly ParameterEvaluation[];
   /** sha256 (64 lowercase hex) of the canonical (season, week, proposals) — the set's id. */
   readonly hash: string;
+  /**
+   * Roadmap C17 (store and `eff tune` only, never served): the position-CV fit's sufficient
+   * statistics and the coverage counts of the served bands. Not part of `hash`; its own content id
+   * is `dispersion_sha256`. A malformed block is dropped on validation, the set kept.
+   */
+  readonly dispersion?: DispersionBlock;
+  /** sha256 (64 lowercase hex) of the canonical `dispersion` block. */
+  readonly dispersion_sha256?: string;
+}
+
+// --- Roadmap C17: the position-CV fit's stored evidence (src/domain/reclog/dispersion.ts) ----------
+
+/** The positions whose weekly CV is fitted (POSITION_CV_TUNABLE.positions). */
+export type CvPosition = "QB" | "RB" | "WR" | "TE" | "K";
+
+/** Why a scored forecast was left out of the dispersion evidence (fixed vocabulary). */
+export type DispersionExclusion =
+  | "week"
+  | "basis"
+  | "position"
+  | "model_version"
+  | "mean"
+  | "p_shape"
+  | "outcome"
+  | "point_mass"
+  | "active_unknown"
+  | "inactive_scored"
+  | "certain_zero_scored";
+
+/** One week's coverage counts. */
+export interface CoverageWeek {
+  readonly week: Week;
+  readonly n: number;
+  /** Outcomes inside the served p10..p90 (ends inclusive). */
+  readonly k80: number;
+  /** Outcomes inside [mean − σ, mean + σ], σ = sigmaOf(served). */
+  readonly k1sd: number;
+}
+
+/** Coverage of the served bands over a set of rows. */
+export interface CoverageCounts {
+  readonly n: number;
+  readonly k80: number;
+  readonly k1sd: number;
+  /** The model-implied mean probability of the 1-sd band (0..1; 0 when n = 0). */
+  readonly nominal_1sd: number;
+  readonly weeks: readonly CoverageWeek[];
+}
+
+/** Coverage on every valid row (served Dists, availability included) and on active rows. */
+export interface CoverageBlock {
+  readonly all: CoverageCounts;
+  readonly active: CoverageCounts;
+}
+
+/** One position's evidence. */
+export interface DispersionPosition {
+  /** Valid rows (coverage). */
+  readonly n: number;
+  /** Active rows (the CRPS fit). */
+  readonly n_active: number;
+  /** The CV in effect when the evidence was computed (tuned, else shipped); null when unknown. */
+  readonly current: number | null;
+  /** Active rows per week, ascending (the both-halves split). */
+  readonly weeks: readonly { readonly week: Week; readonly n_active: number }[];
+  /** The CVs evaluated, ascending, unique, within [0.2, 1.2]. */
+  readonly grid: readonly number[];
+  /** Σ Gamma CRPS per grid value over the first half's active rows (6 significant digits). */
+  readonly crps_a: readonly number[];
+  /** The same over the second half (all zero when the window holds one week). */
+  readonly crps_b: readonly number[];
+  /** Σ Gamma CRPS at `current` exactly, per half (null when current is null). */
+  readonly current_a: number | null;
+  readonly current_b: number | null;
+  /** Diagnostic: the grid argmin of the mean-normalised CRPS (Σ CRPS / mA); never proposed. */
+  readonly norm_argmin: number | null;
+  /** Diagnostic: the moment estimate √(Σ(y − mA)² / Σ mA²) over active rows; never proposed. */
+  readonly moment_cv: number | null;
+  readonly coverage: CoverageBlock;
+}
+
+/** The stored dispersion evidence of one proposal set (roadmap C17 Stage A). */
+export interface DispersionBlock {
+  readonly version: 1;
+  readonly positions: Readonly<Record<CvPosition, DispersionPosition>>;
+  /** Coverage pooled over every fitted position. */
+  readonly pooled: CoverageBlock;
+  readonly excluded: Readonly<Record<DispersionExclusion, number>>;
 }
 
 /**
