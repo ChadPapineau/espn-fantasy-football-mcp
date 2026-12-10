@@ -33,7 +33,8 @@ next process day (`last_execution_time`, last run ≤ 14 days old) → `process_
 last resort) → unknown. `espn_analyze_waivers` data gains `next_run_basis` (anything but `status` is inferred;
 the assumption names the basis); `eff doctor` #11 says when the cadence is used. `process_hour`'s zone is
 still unknown (11 ran at 08:00Z). Tests: `tests/domain/league/rules.test.ts` ("the 2026-12-09 miss"). This
-changes tool output (a new field), so per R21-1 it waits for the batched Lane 2 round; `ROOM_FLOOR` in
+changes tool output (a new field); the owner merged it to `main` as an in-season exception, R21-6
+(2026-12-10), and the batched Lane 2 round still grades it; `ROOM_FLOOR` in
 `tests/mcp/waivers-budget-room.test.ts` went 468 → 440 for the field. Skills still say "after `next_run_at`":
 the Lane 2 round should add "if `next_run_basis` is not `status`, say the time is a guess".
 
