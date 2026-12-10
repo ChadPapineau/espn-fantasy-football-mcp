@@ -151,7 +151,7 @@ Four direct runtime packages (six names with `core` and the platform package). E
 
 **ESLint (flat):** `typescript-eslint` `strictTypeChecked` + `stylisticTypeChecked`; `no-explicit-any: error` (inline disable with a reason is the only escape); `no-floating-promises: error`; `no-console: error` with an override under `src/cli/**`; **import boundaries** via `import-x/no-restricted-paths` mirroring plan 01 §1.1, plus: `src/**` except `src/auth/keychain.ts` may not import `@napi-rs/keyring`; `src/**` except `src/providers/espn/**` may not import `src/providers/espn/views/**`; `src/domain/**` and `src/mcp/**` may not import `src/auth/**`; `no-restricted-imports` bans `child_process`'s `exec`/`execSync` (argument-array `execFile` only) and `eval`. A boundary test imports the wrong module and expects a lint error (plan 05).
 
-**Prettier**, **EditorConfig**, **Conventional Commits** (`feat|fix|docs|test|chore|refactor|perf|ci|build(scope): subject`), `scripts/check-commits.ts` on every PR commit and title; `Co-Authored-By` trailers allowed.
+**Prettier**, **EditorConfig**, **Conventional Commits** (`feat|fix|docs|test|chore|refactor|perf|ci|build(scope): subject`), `scripts/check-commits.ts` on every PR commit and title; no AI attribution trailers (`Co-Authored-By`, "Generated with").
 
 ---
 

@@ -21,7 +21,7 @@ metadata:
 
 Two questions beyond this week: will the lineup survive the bye weeks, and what does the user need to make the playoffs? `espn_analyze_matchup` with `mode: "season"` simulates the rest of the season under the league's seeding reading — or both readings side by side when the reading is not settled — and returns the playoff and first-round-bye probability, the seed distribution and the **marginal-values table**: what one more win, a block of points for, or a lower- or higher-variance lineup is worth to this team now. `espn_analyze_schedule` then stress-tests every remaining week for lineup holes, prices the fixes, and weights each week by the chance the team is still alive. It is a P1 Skill: it needs the server's full toolset.
 
-Conventions: Step 0, routing and the never-re-fetch rules in [orient](references/orient.md); fields per tool in [tool outputs](references/tool-outputs.md); slots and statuses in [ESPN vocabulary](references/espn-vocabulary.md); logging in [log](references/log.md); the two readings and the marginal values in [seeding race](references/schedule-plan-seeding.md). The guardrails and the output contract are repeated below.
+Conventions: Step 0, routing and the never-re-fetch rules in [orient](references/orient.md); fields per tool in [tool outputs](references/tool-outputs.md); slots and statuses in [ESPN vocabulary](references/espn-vocabulary.md); logging in [log](references/log.md); the long-game rules in [the long game](references/long-game.md) and the usage-signal reading rules in [usage signals](references/usage-signals.md); the two readings and the marginal values in [seeding race](references/schedule-plan-seeding.md). The guardrails and the output contract are repeated below.
 
 ## Procedure
 
@@ -43,6 +43,9 @@ Run Step 0 of [orient](references/orient.md). If `server.toolset` is `core`, sto
 ### 4. The schedule stress test
 `espn_analyze_schedule` with `include_playoffs: true` (and `weeks` only when the user named some).
 
+### 4a. The long-game read
+This Skill is the long game's home: every fix it names is valued over the remaining weeks through the playoffs, weighted by `weight.p_alive` and by confidence that far out — matchups and lines past two weeks are low confidence, said so ([the long game](references/long-game.md) §1). The standing sets the target (§4): a clinched team's target is weeks 16–17 depth and ceiling, never "this week does not matter". Each fix that costs a player gets the **drop test** (§2), preferring a drop from a deep position (D/ST, K, a second TE) to a thin one (RB). Bench spots and waiver priority are scarce (§3; a free-agent add costs no priority). When a fix points at free agents, `espn_list_players` runs one position at a time and a truncated read never covers a position it did not evaluate (§5; check `warnings[]`). Label tool numbers and your reading apart ([usage signals](references/usage-signals.md)).
+
 ### 5. Log, then answer
 `espn_record_recommendation` with `kind: "schedule"` and the schedule result's `rec` copied verbatim, before rendering ([log](references/log.md)).
 
@@ -55,6 +58,7 @@ Run Step 0 of [orient](references/orient.md). If `server.toolset` is `core`, sto
 - The playoff weeks: the matchup multipliers with `shrink_w` and the evidence note (early-season schedule strength is close to noise), on one fixed line, verbatim with its values filled in: "Playoff weeks <weeks>: matchup multipliers <low>–<high>, shrunk hard (shrink_w <low>–<high>) — early-season schedule strength is close to noise, so no playoff schedule is decisive." — and the week 17 resting flag (`week17_rest_risk`) as a risk, never a rule.
 
 ## Guardrails specific to schedule-plan
+- Judge every fix over all remaining weeks including the playoffs; a fix that helps this week and hurts the playoff weeks is said to ([the long game](references/long-game.md)).
 - Never present a playoff schedule as decisive: the multipliers are shrunk hard (`shrink_w`) because the evidence is weak.
 - Never recommend coasting: under ESPN's rule points for decides the last playoff spot in more than half of simulated seasons, and under points-only seeding it decides everything.
 - Variance is a position relative to the cut line, not a style — above the line lower it, below the line raise it.

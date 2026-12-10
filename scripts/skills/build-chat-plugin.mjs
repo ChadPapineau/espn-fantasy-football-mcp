@@ -19,6 +19,9 @@
 // writes nothing: it validates the tree (Finder's .DS_Store files aside) and both zips
 // (validateBundle, readZip, bundleFromZip) and that they are what skills/ builds now.
 //
+// It also writes and checks the committed marketplace copy (chat-marketplace.mjs: plugins/
+// espn-fantasy-football-chat/, its lock and its .claude-plugin/marketplace.json entry), which the chat
+// installs from this repository and updates on its own; the zips stay for a manual upload.
 // Usage: node scripts/skills/build-chat-plugin.mjs [--check] [--root <repo root>] [--out <dir>]
 // Exit:  0 built / valid and current · 1 a problem (a build then writes nothing) · 2 usage error.
 import { randomBytes } from "node:crypto";
@@ -44,6 +47,9 @@ import {
   copyInstallText,
 } from "./build-skills.mjs";
 import { PLATFORM_PHRASE, identifierFindings } from "./check-skills.mjs";
+// a cycle on purpose: chat-marketplace.mjs builds on this module's bundle and validator, and this
+// CLI writes and checks its committed copy too; neither module uses the other's bindings at load
+import { buildMarketplacePlugin, checkMarketplacePlugin } from "./chat-marketplace.mjs";
 import {
   REPO_ROOT,
   SKILLS_DIR,
@@ -356,7 +362,7 @@ export function chatBundles(opts = {}) {
  * @param {string} text
  * @returns {string[]}
  */
-function manifestProblems(text) {
+function manifestProblems(text, name = CHAT_PLUGIN_NAME) {
   /** @type {unknown} */
   let j;
   try {
@@ -374,7 +380,7 @@ function manifestProblems(text) {
       );
     else if (!PLUGIN_KEYS.includes(k)) out.push(`unknown key \`${k}\``);
   }
-  if (j["name"] !== CHAT_PLUGIN_NAME) out.push(`name must be "${CHAT_PLUGIN_NAME}"`);
+  if (j["name"] !== name) out.push(`name must be "${name}"`);
   const v = j["version"];
   if (typeof v !== "string" || !SEMVER_RE.test(v)) out.push("version must be a semver string");
   const d = j["description"];
@@ -562,7 +568,8 @@ function textProblems(text, file, dir, files, skills) {
  * file and byte limits.
  * @param {ReadonlyMap<string, Buffer>} files
  * @param {{ variant: Variant, where?: string, dirs?: Iterable<string>,
- *   limits?: { files: number, bytes: number } }} opts
+ *   limits?: { files: number, bytes: number }, pluginName?: string }} opts the manifest's name is
+ *   pluginName (default CHAT_PLUGIN_NAME; the marketplace copy's differs, chat-marketplace.mjs)
  * @returns {string[]}
  */
 export function validateBundle(files, opts) {
@@ -650,7 +657,8 @@ export function validateBundle(files, opts) {
     errors.push(`${where}: .claude-plugin/plugin.json is missing`);
   const manifest = texts.get(".claude-plugin/plugin.json");
   if (manifest !== undefined)
-    for (const m of manifestProblems(manifest)) at(".claude-plugin/plugin.json", m);
+    for (const m of manifestProblems(manifest, opts.pluginName ?? CHAT_PLUGIN_NAME))
+      at(".claude-plugin/plugin.json", m);
 
   if (skillDirs.size === 0) errors.push(`${where}: no Skills under skills/`);
   for (const dir of [...skillDirs].sort()) {
@@ -1340,16 +1348,23 @@ export function main(argv) {
   const o = { ...(root ? { root } : {}), ...(out ? { out } : {}) };
   if (check) {
     const r = checkChatPlugin(o);
-    for (const e of r.errors) process.stderr.write(`build-chat-plugin: ${e}\n`);
-    if (r.errors.length) return 1;
+    const m = checkMarketplacePlugin(root ? { root } : {});
+    for (const e of [...r.errors, ...m.errors]) process.stderr.write(`build-chat-plugin: ${e}\n`);
+    if (r.errors.length || m.errors.length) return 1;
     process.stdout.write(
-      `build-chat-plugin: OK — the tree and both zips are valid and current (${String(r.skills.length)} Skill(s))\n`,
+      `build-chat-plugin: OK — the tree and both zips are valid and current (${String(r.skills.length)} Skill(s)); the marketplace copy is current at ${String(m.version)}\n`,
     );
     return 0;
   }
   const r = buildChatPlugin(o);
   for (const e of r.errors) process.stderr.write(`build-chat-plugin: ${e}\n`);
   if (r.errors.length) return 1;
+  const m = buildMarketplacePlugin(root ? { root } : {});
+  for (const e of m.errors) process.stderr.write(`build-chat-plugin: ${e}\n`);
+  if (m.errors.length) return 1;
+  process.stdout.write(
+    `build-chat-plugin: marketplace copy ${String(m.version)}${m.bumped ? " (bumped: the Skills changed)" : ""}; wrote ${m.written.join(", ")}\n`,
+  );
   process.stdout.write(
     `build-chat-plugin: ${String(r.skills.length)} Skill(s); wrote ${r.written.join(", ")}\n` +
       `build-chat-plugin: longest description — full ${String(r.longest.full)} of ${String(DESCRIPTION_CAPS.full)}, short ${String(r.longest.short)} of ${String(DESCRIPTION_CAPS.short)} UTF-8 bytes (characters are never more)\n`,
