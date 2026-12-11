@@ -609,46 +609,90 @@ describe("multi-process (plan 05 §2 `store`)", () => {
     ).toEqual(["v1"]);
   });
 
+  // The child holds the job lock until the test releases it, after the parent has made its attempt,
+  // never for a fixed time: on a loaded runner (a coverage shard) the parent can reach its attempt
+  // later than any fixed hold, and then it published too. The parent waits on purpose
+  // (PARENT_ATTEMPT_DELAY_MS, longer than the 1 500 ms the old fixed hold gave it), so a fixed hold
+  // fails here every time (ported from sibling @7fe71d4, adapted).
   it("two processes publishing one source: exactly one publishes, the other is job_locked", async () => {
+    const PARENT_ATTEMPT_DELAY_MS = 2000;
     const child = run(
       "publish-child.mjs",
-      [t.storePath, t.datasetDir, "ok", "child-v1", "1500", "20"],
-      {
-        tsx: true,
-      },
+      [t.storePath, t.datasetDir, "ok", "child-v1", "release", "20"],
+      { tsx: true },
     );
-    await child.waitFor(/^FILLING /);
-    expect(await publishTables(pub, "nflverse:injuries", "parent-v1", injuriesTables())).toEqual({
-      ok: false,
-      error: PUBLISH_JOB_LOCKED,
-    });
-    const line = await child.waitFor(/^\{/);
+    let parentOut: Awaited<ReturnType<typeof publishTables>> | undefined;
+    try {
+      await child.waitFor(/^FILLING /, 30_000);
+      await new Promise((r) => setTimeout(r, PARENT_ATTEMPT_DELAY_MS));
+      parentOut = await publishTables(pub, "nflverse:injuries", "parent-v1", injuriesTables());
+      expect(child.out.some((l) => l.startsWith("{"))).toBe(false); // the child still holds it
+    } finally {
+      child.proc.stdin?.on("error", () => undefined); // child already gone: its output fails the test
+      child.proc.stdin?.end("release\n"); // the parent has answered (or failed): let the child finish
+    }
+    expect(parentOut).toEqual({ ok: false, error: PUBLISH_JOB_LOCKED });
+    const line = await child.waitFor(/^\{/, 30_000);
     expect(JSON.parse(line)).toMatchObject({ ok: true, file_version: "child-v1" });
     expect(await child.exited()).toBe(0);
     expect(meta(INJ_FILE()).file_version).toBe("child-v1");
-  });
+  }, 90_000);
+
+  it("a release-held child never released gives up after its bound and does not publish", async () => {
+    const child = run(
+      "publish-child.mjs",
+      [t.storePath, t.datasetDir, "ok", "child-v1", "release", "20", "300"],
+      { tsx: true },
+    );
+    await child.waitFor(/^FILLING /, 30_000);
+    expect(await child.exited()).toBe(3);
+    expect(child.err.join("")).toMatch(/no release line within 300 ms/);
+    expect(child.out.some((l) => l.startsWith("{"))).toBe(false);
+    expect(existsSync(INJ_FILE())).toBe(false);
+  }, 60_000);
+
+  it("a release-held child whose stdin closes without a release line does not publish", async () => {
+    const child = run(
+      "publish-child.mjs",
+      [t.storePath, t.datasetDir, "ok", "child-v1", "release", "20"],
+      { tsx: true },
+    );
+    await child.waitFor(/^FILLING /, 30_000);
+    child.proc.stdin?.end("not-release\n");
+    expect(await child.exited()).toBe(3);
+    expect(child.err.join("")).toMatch(/stdin closed without a release line/);
+    expect(existsSync(INJ_FILE())).toBe(false);
+  }, 60_000);
 
   it("while a child publishes, the server's store stays writable and its open reader keeps the old rows until re-open", async () => {
     await publishTables(pub, "nflverse:injuries", "v1", injuriesTables());
     const s = openStore(t);
     expect(s.datasets.injuries.reports(2026, 3, null).rows).toHaveLength(2);
     const conn = storeInternalsOf(s)?.connections;
-    const child = run("publish-child.mjs", [t.storePath, t.datasetDir, "ok", "v2", "800", "40"], {
-      tsx: true,
-    });
-    await child.waitFor(/^FILLING /);
-    // a required write on store.sqlite during the child's publish does not wait on it
-    const t0 = performance.now();
-    s.repos.probeLog.record({
-      at: "2026-10-06T12:00:00.000Z",
-      kind: "host",
-      ok: true,
-      status: "green",
-      upstream_status: 200,
-      error: null,
-    });
-    expect(performance.now() - t0).toBeLessThan(1000);
-    await child.waitFor(/^\{/);
+    const child = run(
+      "publish-child.mjs",
+      [t.storePath, t.datasetDir, "ok", "v2", "release", "40"],
+      { tsx: true },
+    );
+    try {
+      await child.waitFor(/^FILLING /, 30_000);
+      // a required write on store.sqlite during the child's publish does not wait on it
+      const t0 = performance.now();
+      s.repos.probeLog.record({
+        at: "2026-10-06T12:00:00.000Z",
+        kind: "host",
+        ok: true,
+        status: "green",
+        upstream_status: 200,
+        error: null,
+      });
+      expect(performance.now() - t0).toBeLessThan(1000);
+      expect(child.out.some((l) => l.startsWith("{"))).toBe(false); // still inside the publish
+    } finally {
+      child.proc.stdin?.on("error", () => undefined);
+      child.proc.stdin?.end("release\n");
+    }
+    await child.waitFor(/^\{/, 30_000);
     expect(await child.exited()).toBe(0);
     // the open connection still reads the old inode until refresh_log's new version is seen
     const before = conn?.list()[0];
