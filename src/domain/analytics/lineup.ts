@@ -17,10 +17,6 @@
 // objective, mode and coin flips follow the week's matchup under either reading.
 // Ported from sibling @f6ba81e (src/domain/analytics/lineup.ts), adapted: ESPN slot ids and
 // eligibleSlots, the reading-driven objective and modes, the PF exchange rate, numeric player ids.
-// Sib QA-2-062 (ported from sibling @733f2cf and @51f224d, adapted; R21-4): the decision is a
-// function of the players alone, never of the order they are listed in — the solve reads them in
-// player-id order, every total sums its members in player-id order, and the seating of the entrants
-// is chosen by the made changes' gain, then their worst case, then a fixed order of ids and seats.
 import type { Clock } from "../clock.js";
 import type { SeedingMode } from "../../config/schema.js";
 import type { PlayerLock } from "../league/schedule.js";
@@ -272,9 +268,7 @@ function solve(input: SolveInput): Assignment {
   const seats = seatsOf(roster);
   const out = new Map<number, string>();
   const rows: LineupPlayer[] = [];
-  // player-id order: the assignment's tie-breaks never follow the order the caller lists players in
-  // (sib QA-2-062)
-  for (const p of [...input.players].sort((a, b) => a.player_id - b.player_id)) {
+  for (const p of input.players) {
     if (slotClassOf(p.slot_id) === "ir") out.set(p.player_id, slotNameOf(p.slot_id));
     else rows.push(p);
   }
@@ -392,14 +386,6 @@ const member = (p: LineupPlayer): TotalMember => ({
   pro_team_id: p.pro_team_id,
   points: p.points,
 });
-
-/**
- * The members of a lineup's totals in player-id order: a sum of floating-point means and variances
- * depends on the order it is added in, and the order a caller lists its players in must never move a
- * rounded total (sib QA-2-062, ported from sibling @51f224d).
- */
-const membersOf = (ps: readonly LineupPlayer[]): TotalMember[] =>
-  [...ps].sort((a, b) => a.player_id - b.player_id).map(member);
 
 const A = (text: string, revisit_trigger: string): Assumption => ({ text, revisit_trigger });
 
@@ -642,32 +628,7 @@ function actionText(c: ActionCounts): string {
 // `recommended_lineup` and `rec.lineup`, `e_points_after`, `p_win_after`, `p_win_interval` — is
 // unchanged by the rule (R7-1: C2 replays it, and R6-1's identity with ESPN's lineup holds);
 // `swaps[]` lists every change of it, a held one with `coin_flip` set or one that cannot gain. Which entrant takes which
-// freed seat is chosen from the players alone (below; sib QA-2-062).
-
-/** Points in integer micro-points: per-change sums stay exact, so equal totals tie exactly. */
-const micro = (x: number): number => Math.round(x * 1e6);
-
-/** A rounded interval end (4 decimals) in integer units. */
-const q4 = (x: number): number => Math.round(x * 1e4);
-
-/** How a seating of the entrants scores (sib QA-2-062): the made gain, the worst case, the order. */
-interface Seating {
-  readonly gain: number;
-  readonly worst: number;
-  readonly sig: readonly number[];
-}
-
-/** `x` before `y`: a larger made gain, then a higher worst case, then the first signature. */
-function betterSeating(x: Seating, y: Seating): boolean {
-  if (x.gain !== y.gain) return x.gain > y.gain;
-  if (x.worst !== y.worst) return x.worst > y.worst;
-  for (let i = 0; i < Math.min(x.sig.length, y.sig.length); i++) {
-    const a = at(x.sig, i);
-    const b = at(y.sig, i);
-    if (a !== b) return a < b;
-  }
-  return false;
-}
+// freed seat is the solve's tie-break, re-seated only when that makes more of the changes (below).
 
 /** How the no-move rule decided one change. */
 type Verdict = "made" | "coin_flip" | "gains_nothing";
@@ -1101,7 +1062,7 @@ export function analyzeLineup(req: LineupRequest): LineupData {
         "the opponent's roster is readable",
       ),
     );
-  const oppMembers = membersOf(oppStarters);
+  const oppMembers = oppStarters.map(member);
   // the period's earlier weeks' margin (mine minus the opponent's): only an opponent's matchup has one
   const banked = listed === null ? null : (req.banked ?? null);
   if (banked !== null) {
@@ -1130,9 +1091,9 @@ export function analyzeLineup(req: LineupRequest): LineupData {
     force,
   });
   const meanStarters = startersOf(meanA, req.players, roster);
-  const meanM = lineupMoments(membersOf(meanStarters));
+  const meanM = lineupMoments(meanStarters.map(member));
   const moments = (st: readonly LineupPlayer[]): PairMoments => {
-    const mem = membersOf(st);
+    const mem = st.map(member);
     if (listed !== null) return pairMoments(mem, oppMembers);
     const m = lineupMoments(mem);
     return { mu_m: m.mu, v_m: m.v, mu_o: meanM.mu, v_o: meanM.v, cov: 0 };
@@ -1325,43 +1286,28 @@ export function analyzeLineup(req: LineupRequest): LineupData {
       });
     return out;
   };
-  // which entrant takes which freed seat is a free choice (every seating of the solve's starters has
-  // the same total), yet it decides each change's pairing and so what is made, what is held and
-  // Δ's interval. It is chosen from the players alone, never from the solve's tie-breaks (sib
-  // QA-2-062, ported from sibling @733f2cf, adapted to the permutation search over the seats the
-  // entrants take): among the seatings, (1) the largest gain from the changes made, then (2) the
-  // highest worst case (the made changes' interval p10s, summed), then (3) a fixed order — entrants
-  // by player id, each benching the lowest id it can (a seat that scores 0 first), then seat order.
-  // (1)–(2) are exact in integer units, so equal totals tie, never by rounding noise. The starter
-  // set, its totals and P(win) are the solve's either way — R7-1's assignment
-  const seatingOf = (f: Flow, cs: readonly Change[]): Seating => {
-    let gain = 0;
-    let worst = 0;
-    for (const c of cs) {
-      if (c.verdict !== "made") continue;
-      if (c.pair !== null)
-        gain += micro(c.pair.in.points.mean) - micro(c.pair.out?.points.mean ?? 0);
-      else if (c.leaver !== null) gain -= micro(c.leaver.points.mean);
-      worst += q4(c.interval[0]);
-    }
-    const sig = [...f.pairs]
-      .sort((x, y) => x.in.player_id - y.in.player_id)
-      .flatMap((pr) => [
-        pr.out === null || scoresZero(pr.out.points) ? -1 : pr.out.player_id,
-        slotOrder(roster, pr.slot),
-      ]);
-    return { gain, worst, sig };
-  };
+  const madeGain = (cs: readonly Change[]): number =>
+    cs.reduce((s, c) => s + (c.verdict === "made" ? c.de : 0), 0);
+
+  // which entrant takes which freed seat is the solve's tie-break (every seating of its starters has
+  // the same total), yet it decides each change's pairing and so what is held: the solve's seating
+  // stands unless seating its entrants differently among the seats they take makes a larger gain
+  // from the changes made (sib QA-2-062's first criterion; searched only when a change is held). The
+  // starter set, its totals and P(win) are the solve's either way — R7-1's assignment
   let seatA: Assignment = chosen.a;
   let flow = slotFlow(curA, seatA, curStarters, recStarters, roster);
   let flowRaw = flow.pairs.map(rawSwap);
   let changes = decide(flow, flowRaw);
   const entrants = flow.pairs.map((pr) => pr.in);
-  if (entrants.length >= 2 && entrants.length <= LINEUP.maxReseatEntrants) {
+  if (
+    entrants.length >= 2 &&
+    entrants.length <= LINEUP.maxReseatEntrants &&
+    changes.some((c) => c.verdict !== "made")
+  ) {
     const seats = entrants.map((e) =>
       roster.slots.find((s) => s.name === slotIn(seatA, e.player_id)),
     );
-    let best = seatingOf(flow, changes);
+    let best = madeGain(changes);
     for (const perm of permutations(entrants)) {
       if (!perm.every((e, i) => canOccupySlot(seats[i]?.slot_id ?? -1, e))) continue;
       const a = new Map(seatA);
@@ -1370,9 +1316,9 @@ export function analyzeLineup(req: LineupRequest): LineupData {
       if (!f.decomposable) continue;
       const raw = f.pairs.map(rawSwap);
       const cs = decide(f, raw);
-      const sc = seatingOf(f, cs);
-      if (betterSeating(sc, best)) {
-        best = sc;
+      const g = madeGain(cs);
+      if (g > best + 1e-9) {
+        best = g;
         seatA = a;
         flow = f;
         flowRaw = raw;
@@ -1489,24 +1435,21 @@ export function analyzeLineup(req: LineupRequest): LineupData {
   const inputs = [...(req.inputs ?? [])];
 
   // the Rec describes the lineup the user is told to set (`lineup` aside: E2's assignment — R7-1)
-  const recM = lineupMoments(membersOf(recStarters));
-  const toldM = lineupMoments(membersOf(toldStarters));
-  const curMembers = membersOf(curStarters);
+  const recM = lineupMoments(recStarters.map(member));
+  const toldM = lineupMoments(toldStarters.map(member));
+  const curMembers = curStarters.map(member);
   const curM = lineupMoments(curMembers);
   // Δ = `to` − current: an entrant into a seat that scores 0 by his own quantiles (rule 2 — that
   // change cannot lose points against the seat), the rest by the normal approximation
   const deltaOf = (to: readonly LineupPlayer[], pairs: readonly FlowPair[]): DeltaVsNext => {
-    const exact = pairs
-      .filter(freesZeroSeat)
-      .map((pr) => pr.in)
-      .sort((a, b) => a.player_id - b.player_id);
-    const swapped = membersOf(to.filter((p) => !exact.includes(p)));
+    const exact = pairs.filter(freesZeroSeat).map((pr) => pr.in);
+    const swapped = to.filter((p) => !exact.includes(p)).map(member);
     const sm = lineupMoments(swapped);
     const sd = Math.sqrt(Math.max(0, sm.v + curM.v - 2 * lineupCov(swapped, curMembers)));
     const d = sm.mu - curM.mu;
     const q = (f: (x: Dist) => number): number => exact.reduce((s, p) => s + f(p.points), 0);
     return {
-      value: round(lineupMoments(membersOf(to)).mu - curM.mu),
+      value: round(lineupMoments(to.map(member)).mu - curM.mu),
       p10: round(d - Z90 * sd + q((x) => x.p10)),
       p90: round(d + Z90 * sd + q((x) => x.p90)),
     };
