@@ -29,6 +29,7 @@
 // before C17 reads every such set — and a tuned document carrying `position_cv.*` — as invalid (a
 // downgrade shows "invalid" until the next retro), since an older registry does not know the names.
 import { createHash } from "node:crypto";
+import { TOOL_WEEK_MAX } from "../../config/weeks.js";
 import { POSITION_CV_TUNABLE } from "../analytics/constants.js";
 import type { IsoInstant, Week } from "../league/types.js";
 import type { PlayerWeekAttribution, RateName } from "./attribution.js";
@@ -705,7 +706,7 @@ export function validateProposalSet(v: unknown): ParameterProposalSet | null {
   if (typeof v !== "object" || v === null) return null;
   const s = v as Record<string, unknown>;
   const week = (x: unknown): x is number =>
-    typeof x === "number" && Number.isInteger(x) && x >= 1 && x <= 18;
+    typeof x === "number" && Number.isInteger(x) && x >= 1 && x <= TOOL_WEEK_MAX;
   const win = s.window as Record<string, unknown> | null | undefined;
   if (
     s.schema !== 1 ||

@@ -5,6 +5,7 @@
 // structure; research 03 §B.1 paths, §G.1 #8 the unverified waiver fields). Unknown enum values are
 // kept (an enum-shaped token only, never free text) and named in `unverified`; nothing is guessed.
 // ESPN-specific (the sibling's rules.ts reduces Yahoo spellings; nothing of it fits).
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import { buildRosterSlots, enumToken } from "./slots.js";
 import { easternDayHour, gamesOfWeek, kickoffMsOf, scheduledWeeks } from "./schedule.js";
 import {
@@ -327,7 +328,7 @@ export function playoffRoundsOf(teamCount: number | null): number | null {
 }
 
 /** The largest week a matchup period may name (plan 02 §5's outer bound). */
-const MAX_WEEK = 22;
+const MAX_WEEK = SCORING_PERIOD_MAX;
 
 /**
  * `matchupPeriods` validated: canonical period ids `"1"`…`"99"`, each a sorted, de-duplicated list

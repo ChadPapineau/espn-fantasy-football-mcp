@@ -9,6 +9,7 @@
 // readers-p2.ts. A row a mapping cannot place is skipped and counted: each read reports one warning
 // per code with its count (createWarningTally), never one per row. Ported from sibling @cf3b015,
 // adapted (separate connections; ESPN pro schedule and players).
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import { isNflTeam, type NflTeam, type WeatherSource } from "../../config/schema.js";
 import type {
   DatasetReaders,
@@ -62,7 +63,7 @@ export const READER_LIST_MAX = 100_000;
 /** The seasons and weeks a reader accepts (nflverse reaches back to 1999; POST weeks run to 22). */
 export const READER_SEASON_MIN = 1990;
 export const READER_SEASON_MAX = 2100;
-export const READER_WEEK_MAX = 22;
+export const READER_WEEK_MAX = SCORING_PERIOD_MAX;
 
 /** A row as SQLite returns it. */
 export type SqlRow = Readonly<Record<string, unknown>>;

@@ -18,6 +18,9 @@ import {
 import { week as outputWeek } from "../../src/mcp/tools/schemas.js";
 import { SCORING_PERIOD_MAX as PATH_SCORING_PERIOD_MAX } from "../../src/providers/espn/path.js";
 import { RECORD_BOUNDS } from "../../src/domain/reclog/record.js";
+import { RETRO_BOUNDS } from "../../src/domain/reclog/retrospective.js";
+import { normaliseMatchupPeriods } from "../../src/domain/league/rules.js";
+import { READER_WEEK_MAX } from "../../src/store/datasets/readers.js";
 import { LIMITS, WAIVERS } from "../../src/domain/analytics/constants.js";
 import { REPLACEMENT } from "../../src/domain/analytics/replacement.js";
 import { ROSTER_AUDIT } from "../../src/domain/analytics/rosterAudit.js";
@@ -39,6 +42,8 @@ describe("week bound values (unchanged: R21-1 output neutrality)", () => {
     expect(BOUNDS.week).toEqual({ min: 1, max: TOOL_WEEK_MAX });
     expect(BOUNDS.matchupPeriod).toEqual({ min: 1, max: MATCHUP_PERIOD_MAX });
     expect(RECORD_BOUNDS.week).toEqual({ min: 0, max: TOOL_WEEK_MAX });
+    expect(RETRO_BOUNDS.week).toEqual({ min: 1, max: TOOL_WEEK_MAX });
+    expect(READER_WEEK_MAX).toBe(SCORING_PERIOD_MAX);
     expect(PATH_SCORING_PERIOD_MAX).toBe(SCORING_PERIOD_MAX);
     for (const t of [LIMITS, WAIVERS, REPLACEMENT, ROSTER_AUDIT, SCHEDULE])
       expect(t.maxWeeks).toBe(SCORING_PERIOD_MAX);
@@ -66,6 +71,13 @@ describe("schemas built on the bounds: the bound passes, one past it fails", () 
       expect(json.minimum).toBe(min);
     });
   }
+
+  it("a matchup period's weeks (rules.ts) are bounded by SCORING_PERIOD_MAX", () => {
+    const ok = normaliseMatchupPeriods({ "1": [SCORING_PERIOD_MAX] });
+    expect(ok).toEqual({ periods: { 1: [SCORING_PERIOD_MAX] }, problem: false });
+    const past = normaliseMatchupPeriods({ "1": [SCORING_PERIOD_MAX + 1] });
+    expect(past).toEqual({ periods: {}, problem: true });
+  });
 
   it("a data week index (bye, nflverse game id) is bounded by SCORING_PERIOD_MAX", () => {
     expect(byeWeek(SCORING_PERIOD_MAX)).toBe(SCORING_PERIOD_MAX);
@@ -118,9 +130,13 @@ function codeLines(file: string): [number, string][] {
 
 /** A week/scoring-period bound written as 22: a cap, a comparison, a slice, a table entry. */
 const STRAY_22 = /(\.max\(|<=\s*|>\s*|slice\(0,\s*|maxWeeks:\s*|max:\s*)22\b/;
-/** The tool-week (18) and matchup-period (17) bounds where the MCP schemas and E12 record mean them. */
-const STRAY_TOOL_WEEK = /(\.max\(|max:\s*)(18|17)\b/;
-const TOOL_WEEK_SCOPE = /^src\/(mcp\/|domain\/reclog\/record\.ts$)/;
+/** The tool-week (18) and matchup-period (17) bounds where the MCP schemas and the reclog mean them. */
+const STRAY_TOOL_WEEK = /(\.max\(|max:\s*|<=\s*)(18|17)\b/;
+const TOOL_WEEK_SCOPE = /^src\/(mcp\/|domain\/reclog\/)/;
+/** A week/period constant declared with one of the bound values (anywhere in src/). */
+const STRAY_DECL = /\b(?:const|let)\s+\w*(?:week|period)\w*\s*=\s*(?:22|18|17)\b/i;
+/** A bound spelled in a code string (an error message): `1..22`, `1..18`, `1..17`. */
+const STRAY_RANGE_TEXT = /\b[01]\.\.(?:22|18|17)\b/;
 
 /** Literal sites judged NOT to mean a week bound (file + the matched code, with the reason). */
 const ALLOWED: readonly { file: string; text: string; why: string }[] = [
@@ -149,6 +165,31 @@ const ALLOWED: readonly { file: string; text: string; why: string }[] = [
     text: "defenseWindowWeeks: { min: 4, max: 17, default: 10 }",
     why: "a trailing-window length in weeks, not a matchup period",
   },
+  {
+    file: "src/cli/snapshot.ts",
+    text: "BACKFILL_WEEKS_BOUND = 18",
+    why: "a planning count (an NFL regular season's 18 weeks sizing the wait budget), not a tool week",
+  },
+  {
+    file: "src/domain/reclog/negatives-runner.ts",
+    text: "NEG_RUN_LAST_REGULAR_WEEK = 18",
+    why: "the last NFL regular-season week a pro schedule row carries (league fact, not a tool bound)",
+  },
+  {
+    file: "src/domain/reclog/negatives.ts",
+    text: "w <= 18; w++",
+    why: "iterates the NFL regular season's weeks 1-18 of nflverse rows, not a tool week",
+  },
+  {
+    file: "src/mcp/tools/projection-v2.ts",
+    text: "V2_PRIOR_WEEKS = 18",
+    why: "nflverse REG weeks 1-18 a prior season's window reads, not a tool week",
+  },
+  {
+    file: "src/providers/espn/provider.ts",
+    text: "PLAYERCARD_TOP_PERIODS = 17",
+    why: "the recorded kona_playercard request's topScoringPeriodIds count, not a matchup period",
+  },
 ];
 
 describe("no stray week-bound literal in src/", () => {
@@ -165,11 +206,15 @@ describe("no stray week-bound literal in src/", () => {
       expect(files).toContain(f);
   });
 
-  it("finds no 22 / 18 / 17 week bound outside src/config/weeks.ts", () => {
+  it("finds no 22 / 18 / 17 week bound (cap, comparison, slice, table, declaration, message) outside src/config/weeks.ts", () => {
     const stray: string[] = [];
     for (const f of files)
       for (const [n, line] of codeLines(f)) {
-        const hit = STRAY_22.test(line) || (TOOL_WEEK_SCOPE.test(f) && STRAY_TOOL_WEEK.test(line));
+        const hit =
+          STRAY_22.test(line) ||
+          STRAY_DECL.test(line) ||
+          STRAY_RANGE_TEXT.test(line) ||
+          (TOOL_WEEK_SCOPE.test(f) && STRAY_TOOL_WEEK.test(line));
         if (!hit) continue;
         if (ALLOWED.some((a) => a.file === f && line.includes(a.text))) continue;
         stray.push(`${f}:${String(n)}: ${line.trim()}`);
@@ -184,6 +229,14 @@ describe("no stray week-bound literal in src/", () => {
     expect(STRAY_22.test(".max(220)")).toBe(false);
     expect(STRAY_TOOL_WEEK.test("week: { min: 1, max: 18 },")).toBe(true);
     expect(STRAY_TOOL_WEEK.test(".max(180)")).toBe(false);
+    expect(STRAY_TOOL_WEEK.test("x >= 1 && x <= 18;")).toBe(true);
+    expect(STRAY_DECL.test("const MAX_WEEK = 22;")).toBe(true);
+    expect(STRAY_DECL.test("export const READER_WEEK_MAX = 22;")).toBe(true);
+    expect(STRAY_DECL.test("const MAX_WEEK = SCORING_PERIOD_MAX;")).toBe(false);
+    expect(STRAY_DECL.test("const MAX_WEEK = 220;")).toBe(false);
+    expect(
+      STRAY_RANGE_TEXT.test('throw new RangeError("reclog: week must be an integer 1..18")'),
+    ).toBe(true);
   });
 
   it("every allow-list entry still matches a line (no dead exemptions)", () => {

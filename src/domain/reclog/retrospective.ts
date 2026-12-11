@@ -16,6 +16,7 @@
 // and the result hands back the scored forecasts (`scored_forecasts`, never on the wire); nothing
 // served changes — the fit and the dispersion block are computed by the tool afterwards.
 
+import { TOOL_WEEK_MAX } from "../../config/weeks.js";
 import {
   correctionsWindowOpen,
   isPeriodProvisional,
@@ -83,7 +84,7 @@ import {
 
 /** E13 bounds (mirrors src/mcp BOUNDS.week and plan 07 E13 `min_n`). */
 export const RETRO_BOUNDS = Object.freeze({
-  week: { min: 1, max: 18 },
+  week: { min: 1, max: TOOL_WEEK_MAX },
   minN: { min: 1, max: 10_000 },
 });
 
@@ -1062,7 +1063,8 @@ function isWeek(w: unknown): w is Week {
  */
 export function buildRetrospective(input: RetrospectiveInput, clock: Clock): RetrospectiveResult {
   const { week, min_n: minN, weight_espn: weightEspn } = input;
-  if (!isWeek(week)) throw new RangeError("reclog: week must be an integer 1..18");
+  if (!isWeek(week))
+    throw new RangeError(`reclog: week must be an integer 1..${String(TOOL_WEEK_MAX)}`);
   if (!Number.isInteger(minN) || minN < RETRO_BOUNDS.minN.min || minN > RETRO_BOUNDS.minN.max)
     throw new RangeError("reclog: min_n must be an integer 1..10000");
   if (typeof weightEspn !== "number" || !(weightEspn >= 0 && weightEspn <= 1))
