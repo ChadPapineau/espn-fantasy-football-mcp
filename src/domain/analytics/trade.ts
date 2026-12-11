@@ -16,6 +16,7 @@
 // user's, `get` from the partner's, in that order, each name the row's own bare string, as every
 // player name ships (changelog §R18, R18-9; plan 01 §4.4 after A7a; proposalPlayers). The rec's
 // action keeps its ids. Cooperative over Monte-Carlo paths. Pure. New here.
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import type { Clock, Rng } from "../clock.js";
 import type { SeedingMode } from "../../config/schema.js";
 import { regularSeasonWeeks, tradeDeadlineStatus } from "../league/rules.js";
@@ -680,7 +681,11 @@ export function proposalPlayers(
 }
 
 function validate(req: TradeRequest): void {
-  ensure(req.weeks.length >= 1 && req.weeks.length <= 22, "value weeks out of range", "weeks");
+  ensure(
+    req.weeks.length >= 1 && req.weeks.length <= SCORING_PERIOD_MAX,
+    "value weeks out of range",
+    "weeks",
+  );
   ensure(
     req.weeks.every((w, i) => i === 0 || w > (req.weeks[i - 1] ?? 0)),
     "value weeks must ascend",

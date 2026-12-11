@@ -4,6 +4,8 @@
 // Ported from sibling @f6ba81e (src/domain/analytics/constants.ts), adapted to ESPN's native
 // projection (v1-ensemble), the waiver-priority DP and the two-reading seeding simulator.
 
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
+
 /** The projection model this module implements (plan 07 E1). */
 export const MODEL_VERSION = "v1-ensemble" as const;
 /** The canonical-line source tag of our projection lines (plan 08 §2 StatLineSource). */
@@ -367,7 +369,7 @@ export const WAIVERS = Object.freeze({
   /** Candidates one call accepts (plan 07 E5 `candidates` ≤ 25, pool pages ≤ 3 × 50). */
   maxCandidates: 150,
   /** Weeks of value one call accepts (plan 07 E5 horizon_weeks ≤ 17, plus playoff margin). */
-  maxWeeks: 22,
+  maxWeeks: SCORING_PERIOD_MAX,
 });
 
 /** K/D-ST streaming (research 05 §5 K/D-ST, §4.2; sibling §8) [U]. */
@@ -420,7 +422,7 @@ export const LIMITS = Object.freeze({
   /** Players projected in one call (E1 selector ≤ 25 or pool top ≤ 50; rosters ≤ 60). */
   maxTargets: 64,
   /** Weeks projected in one call (a ROS horizon). */
-  maxWeeks: 22,
+  maxWeeks: SCORING_PERIOD_MAX,
   /** Trailing lines read per player. */
   maxTrailing: 40,
 });

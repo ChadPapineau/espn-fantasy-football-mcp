@@ -12,6 +12,7 @@
 // the players a result is about, so a call stays inside the 8 s CPU deadline. Results are capped at
 // 10 000 chars (C8), `meta.estimate`.
 import { z } from "zod/v4";
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import {
   analyzeMatchupWin,
   analyzeReplacement,
@@ -332,7 +333,7 @@ export const readingSchema = z.strictObject({
   p_bye: prob,
   p_champion: probNull,
   seed_distribution: z.array(z.strictObject({ seed: count, p: prob })).max(20),
-  p_alive_by_week: z.array(weekP).max(22),
+  p_alive_by_week: z.array(weekP).max(SCORING_PERIOD_MAX),
   tiebreak_chain: z.array(code).max(10),
   cutoff: z.strictObject({
     seed_line: z.number(),
@@ -805,9 +806,9 @@ export const replacementSchema = z.strictObject({
     .array(
       z.strictObject({
         position,
-        starter_baseline_weekly: z.array(weekPoints).max(22),
+        starter_baseline_weekly: z.array(weekPoints).max(SCORING_PERIOD_MAX),
         starter_baseline_ros: z.number(),
-        stream_baseline_weekly: z.array(weekPoints).max(22),
+        stream_baseline_weekly: z.array(weekPoints).max(SCORING_PERIOD_MAX),
         curve: z.array(z.strictObject({ rank: count, vor: z.number() })).max(40),
         tiers: z
           .array(z.strictObject({ tier: count, player_ids: z.array(playerId).max(60) }))
@@ -1012,7 +1013,9 @@ export const analyzeReplacementTool = defineTool({
     const warnings: string[] = [];
     const b = await basicsOf(ctx, inputs, args);
     const weeks =
-      args.horizon === "week" ? [b.w] : remainingWeeks(b.rules.playoffs, b.w).slice(0, 22);
+      args.horizon === "week"
+        ? [b.w]
+        : remainingWeeks(b.rules.playoffs, b.w).slice(0, SCORING_PERIOD_MAX);
     if (weeks.length === 0)
       throw new EffError("VALIDATION", { field: "week", reason: "season_over" });
     const rosters = await required(() =>
@@ -1090,8 +1093,8 @@ export const scheduleAnalysisSchema = z.strictObject({
         weight: z.strictObject({ p_alive: prob, importance: z.number().min(0).max(1) }),
       }),
     )
-    .max(22),
-  worst_weeks: z.array(week).max(22),
+    .max(SCORING_PERIOD_MAX),
+  worst_weeks: z.array(week).max(SCORING_PERIOD_MAX),
   fixes: z
     .array(
       z.strictObject({
@@ -1447,7 +1450,7 @@ export const rosterAnalysisSchema = z.strictObject({
     .array(
       z.strictObject({
         player_id: playerId,
-        p_return_by_week: z.array(weekP).max(22),
+        p_return_by_week: z.array(weekP).max(SCORING_PERIOD_MAX),
         value: dist,
         verdict: serverText,
         playoff_horizon_note: serverText.nullable(),

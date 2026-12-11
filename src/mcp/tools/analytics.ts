@@ -11,6 +11,7 @@
 // test-only switch (cpuDeadlineMs: null = off, plan 10 A8a; changelog R5). compare pairs E2 skips
 // are named in warnings (R5).
 import { z } from "zod/v4";
+import { SCORING_PERIOD_MAX, TOOL_WEEK_MAX } from "../../config/weeks.js";
 import {
   analyzeLineup,
   analyzeWaivers,
@@ -461,7 +462,7 @@ export const projectionSchema = z.strictObject({
         gsis_id: gsisOrNull,
         name: playerName,
         position,
-        weeks: z.array(projectionWeekSchema).max(22),
+        weeks: z.array(projectionWeekSchema).max(SCORING_PERIOD_MAX),
         ros_total: distNull,
         stat_line_expectation: z.record(canonical, z.number()).optional(),
         drivers: z.array(driverSchema).max(20),
@@ -1576,7 +1577,7 @@ export const candidateSchema = z.strictObject({
   value: dist,
   s: z.number(),
   s_with_ir_move: z.number().nullable(),
-  p_role_holds: z.array(z.strictObject({ week, p: prob })).max(18),
+  p_role_holds: z.array(z.strictObject({ week, p: prob })).max(TOOL_WEEK_MAX),
   p_k_win: probNull,
   p_clears_to_fa: z
     .strictObject({

@@ -7,6 +7,7 @@
 // assumptions, widened on evidence. Ported from sibling @d72e03b, adapted (ESPN integer ids).
 import { z } from "zod/v4";
 import { GSIS_ID_RE, SEASON_MIN, TEAM_ID_MAX, TEAM_ID_MIN, isNflTeam } from "../config/schema.js";
+import { MATCHUP_PERIOD_MAX, SCORING_PERIOD_MAX, TOOL_WEEK_MAX } from "../config/weeks.js";
 import { N_SIMS_MAX as MEASURED_N_SIMS_MAX } from "../domain/analytics/constants.js";
 import { ESPN_TO_NFLVERSE_TEAM } from "../domain/crosswalk/types.js";
 import { SETTINGS_HASH_RE } from "../domain/scoring/types.js";
@@ -41,10 +42,10 @@ export {
 /** Every bound in one frozen table (plan 02 §5; plan 07 per-tool inputs). */
 export const BOUNDS = Object.freeze({
   /** ESPN `scoringPeriodId`: 0 preseason … 22 (kickers carry 19–22 — research 04 §B.1.1). */
-  scoringPeriod: { min: 0, max: 22 },
+  scoringPeriod: { min: 0, max: SCORING_PERIOD_MAX },
   /** A tool's `week` (plan 07 §2): 1–18; > 18 → VALIDATION with a hint. */
-  week: { min: 1, max: 18 },
-  matchupPeriod: { min: 1, max: 17 },
+  week: { min: 1, max: TOOL_WEEK_MAX },
+  matchupPeriod: { min: 1, max: MATCHUP_PERIOD_MAX },
   /** 2018 … the current season (the upper bound is the caller's: `seasonSchemaFor`). */
   season: { min: SEASON_MIN, max: 2100 },
   teamId: { min: TEAM_ID_MIN, max: TEAM_ID_MAX },

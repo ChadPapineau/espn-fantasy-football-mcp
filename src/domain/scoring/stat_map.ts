@@ -2,6 +2,7 @@
 // the ESPN line translator's id step (§3.3: numbers on the wire, a non-number fails the entry as
 // drift; position via the POSITION map, never the slot map). Platform-owned: it never moves to
 // fantasy-core (§10). Every row is checked against the recorded fixtures by the golden test.
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import { ScoringError } from "./errors.js";
 import { finiteWithin, MAX_ABS_STAT } from "./numeric.js";
 import { type CanonicalDef, canonicalDef } from "./registry.js";
@@ -286,7 +287,7 @@ function checkSplit(split: StatSplit): StatSplit {
   }
   const weekly = split_type === 1;
   const weekOk = weekly
-    ? typeof week === "number" && Number.isInteger(week) && week >= 0 && week <= 22
+    ? typeof week === "number" && Number.isInteger(week) && week >= 0 && week <= SCORING_PERIOD_MAX
     : week === null;
   if (!weekOk) throw new ScoringError("drift", "split week does not fit its type");
   return Object.freeze({ ...split });

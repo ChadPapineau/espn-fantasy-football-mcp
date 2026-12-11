@@ -13,6 +13,7 @@
 // Also the E5 P1 inputs (usage signals, rival rosters, Sleeper's secondary trend, learned mechanics,
 // the FAAB context) the waivers tool adds under `full`.
 import { z } from "zod/v4";
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import {
   analyzeEvidence,
   analyzeInjuryCascade,
@@ -301,7 +302,9 @@ export const tradeSchema = z.discriminatedUnion("kind", [
     delta_partner: dist,
     delta_u: deltaUSchema,
     seeding: seedingSchema,
-    weekly_impact: z.array(z.strictObject({ week, me: z.number(), partner: z.number() })).max(22),
+    weekly_impact: z
+      .array(z.strictObject({ week, me: z.number(), partner: z.number() }))
+      .max(SCORING_PERIOD_MAX),
     playoff_weeks_impact: z.strictObject({ me: z.number(), partner: z.number() }),
     implied_drop: z
       .strictObject({
@@ -313,7 +316,9 @@ export const tradeSchema = z.discriminatedUnion("kind", [
       })
       .nullable(),
     health_adjustment: z.strictObject({ me: z.number(), partner: z.number() }),
-    bye_conflicts: z.array(z.strictObject({ week, player_ids: z.array(playerId).max(20) })).max(22),
+    bye_conflicts: z
+      .array(z.strictObject({ week, player_ids: z.array(playerId).max(20) }))
+      .max(SCORING_PERIOD_MAX),
     why_they_accept: z.array(serverText).max(10),
     veto: z
       .strictObject({
@@ -852,7 +857,9 @@ export const cascadeSchema = z.strictObject({
           carries: z.number(),
           rz: z.number(),
         }),
-        delta_proj_by_week: z.array(z.strictObject({ week, delta: z.number() })).max(22),
+        delta_proj_by_week: z
+          .array(z.strictObject({ week, delta: z.number() }))
+          .max(SCORING_PERIOD_MAX),
         p_role_holds: prob,
         evidence: z.strictObject({
           team_games: count,
@@ -1149,7 +1156,7 @@ export const analyzeInjuryCascadeTool = defineTool({
     );
     if (teammates.length === 0)
       warnings.push("no teammates in the local player index: run eff refresh espn:players");
-    const weeks = remainingWeeks(b.rules.playoffs, b.w).slice(0, 22);
+    const weeks = remainingWeeks(b.rules.playoffs, b.w).slice(0, SCORING_PERIOD_MAX);
     if (weeks.length === 0)
       throw new EffError("VALIDATION", { field: "player", reason: "season_over" });
     // ESPN's ROS total read as E1 reads it (Stage C finding projection-ros-includes-week18)

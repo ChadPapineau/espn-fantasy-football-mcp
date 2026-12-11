@@ -21,6 +21,7 @@
 // New here (sib E9 is planned, not built).
 // Roadmap C17 Stage B: the droppables' ROS fallback spread read the human-applied `position_cv.<POS>`
 // (`cv_overrides`; absent or null: the shipped table, so the served output is unchanged).
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import type { Clock } from "../clock.js";
 import { auditIr, irStayStatus, type RosterSeat } from "../league/roster.js";
 import { tradeDeadlineStatus } from "../league/rules.js";
@@ -67,7 +68,7 @@ export const ROSTER_AUDIT = Object.freeze({
   /** P(returned by the first playoff week) below which a post-deadline stash has no value. */
   stashPlayoffMin: 0.05,
   maxPlayers: 60,
-  maxWeeks: 22,
+  maxWeeks: SCORING_PERIOD_MAX,
 });
 
 /**
@@ -266,7 +267,9 @@ export async function analyzeRoster(req: RosterAuditRequest): Promise<RosterAudi
     "weeks",
   );
   ensure(
-    Number.isInteger(req.current_week) && req.current_week >= 1 && req.current_week <= 22,
+    Number.isInteger(req.current_week) &&
+      req.current_week >= 1 &&
+      req.current_week <= SCORING_PERIOD_MAX,
     "current week out of range",
     "week",
   );

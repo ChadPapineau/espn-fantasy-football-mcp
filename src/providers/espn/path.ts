@@ -11,6 +11,7 @@ import {
   ESPN_READ_HOST_DEFAULT,
   isAllowedReadHost,
 } from "../../config/schema.js";
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import {
   COMMUNICATION_VIEWS,
   ESPN_FIRST_SEASON,
@@ -31,8 +32,8 @@ export type EspnRoute = "league" | "communication" | "season" | "players";
 
 /** The last season the builder accepts (a grammar bound; config bounds the real one). */
 export const ESPN_LAST_SEASON = 2100;
-/** `scoringPeriodId` outer bound (plan 02 §5: 0–22; kickers carry 19–22). */
-export const SCORING_PERIOD_MAX = 22;
+/** `scoringPeriodId` outer bound (plan 02 §5: 0–22; kickers carry 19–22): src/config/weeks.ts. */
+export { SCORING_PERIOD_MAX };
 
 /** A built request target: everything the transport, the cache key and fixture mode need. */
 export interface EspnTarget {

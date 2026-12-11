@@ -5,6 +5,7 @@
 // `startTimeTBD` date is a placeholder that is never displayed nor used as a lock). Pure: time comes
 // in as epoch ms. Ported from sibling @56d9068 (src/domain/league/schedule.ts), adapted: ESPN
 // `proTeamSchedules_wl` games keyed by pro-team id, TBD games, ESPN's lock type.
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import {
   correctionsWindowOpen,
   inGameWindow,
@@ -174,7 +175,8 @@ export function byeWeekOf(schedule: ProSchedule, proTeamId: number): Week | null
   if (proTeamId === FREE_AGENT_PRO_TEAM_ID) return null;
   const team = schedule.teams.find((t) => t.id === proTeamId);
   const stated = team?.bye_week ?? null;
-  if (stated !== null && Number.isInteger(stated) && stated >= 1 && stated <= 22) return stated;
+  if (stated !== null && Number.isInteger(stated) && stated >= 1 && stated <= SCORING_PERIOD_MAX)
+    return stated;
   if (team === undefined) return null;
   for (const [w, idle] of Object.entries(byesByWeek(schedule)))
     if (idle.includes(proTeamId)) return Number(w);

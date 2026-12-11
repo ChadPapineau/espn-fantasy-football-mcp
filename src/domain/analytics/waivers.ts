@@ -36,6 +36,7 @@
 // Pure. New here (the sibling's E5 was FAAB / K-DEF only).
 // Roadmap C17 Stage B: the candidate and drop spreads read the human-applied `position_cv.<POS>`
 // (WaiverRequest.cv_overrides; absent: the shipped CVs, so the served output is unchanged).
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import type { Clock } from "../clock.js";
 import { auditIr, type RosterSeat } from "../league/roster.js";
 import { nextWaiverRun, waiverOrderRuleOf, type NextWaiverRun } from "../league/rules.js";
@@ -558,7 +559,7 @@ export async function analyzeWaivers(req: WaiverRequest): Promise<WaiverEngineOu
   ensure(Number.isInteger(look) && look >= 0 && look <= 2, "look_ahead must be 0..2", "look_ahead");
   const horizonCap = req.horizon_weeks ?? req.weeks.length;
   ensure(
-    Number.isInteger(horizonCap) && horizonCap >= 1 && horizonCap <= 22,
+    Number.isInteger(horizonCap) && horizonCap >= 1 && horizonCap <= SCORING_PERIOD_MAX,
     "horizon_weeks out of range",
     "horizon_weeks",
   );

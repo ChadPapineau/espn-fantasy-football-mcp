@@ -5,6 +5,7 @@
 // Ported from sibling @5daa625 (src/mcp/tools/schemas.ts), adapted (ESPN ids and vocabularies).
 import { z } from "zod/v4";
 import { GSIS_ID_RE } from "../../config/schema.js";
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import { LOG_ID_RE } from "../../domain/reclog/types.js";
 import {
   SLOT_NAME_RE,
@@ -46,7 +47,7 @@ export const logId = z.string().regex(LOG_ID_RE);
 /** An ESPN team id (a grammar bound; membership is checked by the tool). */
 export const teamId = z.number().int().min(1).max(999);
 /** A scoring period (0 preseason … 22). */
-export const week = z.number().int().min(0).max(22);
+export const week = z.number().int().min(0).max(SCORING_PERIOD_MAX);
 export const season = z.number().int().min(1990).max(2100);
 export const points = z.number().min(-10_000).max(10_000);
 export const pointsNull = points.nullable();

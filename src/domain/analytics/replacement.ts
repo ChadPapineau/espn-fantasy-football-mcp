@@ -14,6 +14,7 @@
 // sibling's E4 is planned, not built); the method is sib research 05 §2 adapted to ESPN slot ids.
 // Roadmap C17 Stage B: the VOR_ROS fallback spread and the per-player CV read the human-applied `position_cv.<POS>`
 // (`cv_overrides`; absent or null: the shipped table, so the served output is unchanged).
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import type { Clock } from "../clock.js";
 import type { BareText, RosterSlots, Week } from "../league/types.js";
 import type { Dist } from "../scoring/types.js";
@@ -55,7 +56,7 @@ export const REPLACEMENT = Object.freeze({
   topAvailablePerPosition: 3,
   /** Players one call accepts (all rosters plus ≤ 3 pool pages, with margin). */
   maxInputPlayers: 3000,
-  maxWeeks: 22,
+  maxWeeks: SCORING_PERIOD_MAX,
   minTeams: 2,
   maxTeams: 20,
 });

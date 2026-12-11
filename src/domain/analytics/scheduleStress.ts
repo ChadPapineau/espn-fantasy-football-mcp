@@ -15,6 +15,7 @@
 // §8.3). Weeks run as cooperative batches under the CPU deadline. Pure. New here.
 // Roadmap C17 Stage B: the streamer spread in each week's lineup Dist read the human-applied `position_cv.<POS>`
 // (`cv_overrides`; absent or null: the shipped table, so the served output is unchanged).
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import type { Clock } from "../clock.js";
 import { gamesOfWeek, kickoffMsOf } from "../league/schedule.js";
 import { canOccupySlot, slotClassOf, startingSeats } from "../league/slots.js";
@@ -59,7 +60,7 @@ export const SCHEDULE = Object.freeze({
   /** The matchup multiplier's accepted range (D5's shrunk multipliers; outside → clamped). */
   multiplier: Object.freeze({ min: 0.5, max: 1.5 }),
   maxPlayers: 60,
-  maxWeeks: 22,
+  maxWeeks: SCORING_PERIOD_MAX,
   /** A streamer is preferred over a roster player only when strictly better by this much. */
   streamEpsilon: 1e-6,
 });
