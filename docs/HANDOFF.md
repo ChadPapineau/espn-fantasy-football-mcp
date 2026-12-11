@@ -205,6 +205,20 @@ output-neutral stage that can land under R21-1, and their output changes wait fo
   reports, no thresholds) and the `test` job merges them and gates the whole (`fe4a73f`; about 20 min
   end to end). Also: `commit-paths.sh` now works from a linked worktree (`1250c1c`), and the C7
   log-neutrality test masks `age_s` (`3ae5afa`). Next: the Yahoo port P1, then the batched Lane 2 round.
+- 2026-12-11: **Yahoo port batch P1** (R21-4; the reuse plan's items 1-4 and 9) on `build/yahoo-p1`, each
+  item implemented and then checked by two adversarial verifiers (correctness and test strength;
+  neutrality, security and port hygiene), findings refixed and re-verified. Landed: `8d2766a` the
+  two-process publish test holds the job lock until the parent's attempt (sibling @7fe71d4), and an
+  fc-disabled coverage audit found no gated branch only a property reaches (sibling @99a2f14 has no ESPN
+  analogue); `59b6c16` doctor's local-scope fix text and Desktop's ignored `projects` key, with the
+  sibling's local-scope cases as tests (sibling @9b25e8c; ESPN already found local-scope entries);
+  `1fccfd9` `scripts/dev/a17-check.mjs` (sibling @8e23d47); `2d549c0`, `4076b69` `src/config/weeks.ts`
+  (values unchanged). **Parked:** the lineup tie fix (sibling @51f224d, @733f2cf) changes
+  `espn_analyze_lineup` when two entrants seat at once (no golden fixture has that week, a differential
+  found 72 cases), so `d228fa6` was reverted by `13c8c5e` (net zero in `src/`) and kept as
+  `docs/scratch/parked/yahoo-p1-lineup-ties.patch` for the batched round. Full local gate green (16 040
+  unit tests with the goldens, 230 process tests). Open for the owner: whether doctor row 13 should count
+  only the servers sharing a session with this one (the sibling's narrower count).
 
 **The Yahoo season-fresh port (R21-4; the companion reuse plan).** Batch P2, the off-season "season-fresh
 core", before the 2027 preseason: the game calendar and season model (preseason, regular, postseason and

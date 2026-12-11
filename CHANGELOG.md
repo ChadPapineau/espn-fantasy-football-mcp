@@ -10,6 +10,12 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
 
 ### Added
 
+- **Yahoo port P1: `scripts/dev/a17-check.mjs` (R21-4).** A dev script, ported from the sibling, that
+  runs Claude Code headlessly against the fixture server's `core` toolset and reports whether Claude
+  Code shows a tool's `structuredContent` to the model (plan 10 A11b's copy count). It stops the CLI's
+  process group on exit, SIGTERM and SIGHUP, never reads an API error line as the model's answer and
+  keeps no session record; tests use a stub CLI only. Not part of the package or of any tool.
+
 - **Roadmap C25 Stages 1, 2 and 2b: median-game leagues in the season simulator, behind
   `EFF_MEDIAN_GAME` (default `off`, output unchanged), and a shared season simulation.**
   `src/domain/analytics/median.ts` ranks one week's scores against the league median, infers whether
@@ -122,6 +128,25 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
   `tests/skills/chat-marketplace.test.ts`). The uploadable zips remain as a manual fallback.
 
 ### Changed
+
+- **Yahoo port P1: structural week bounds named once (R21-4; output unchanged).** `src/config/weeks.ts`
+  names the `scoringPeriodId` bound (22), a tool's input `week` (18) and a matchup period (17); every
+  schema, bound and range check that means one of them imports it, and `tests/config/weeks.test.ts`
+  fails on a stray literal. Every value is unchanged, so `tools/list` and every tool result stay
+  byte-identical (ruling R21-1; the goldens pass unchanged).
+- **Yahoo port P1: `eff doctor` row 2's fix for a bad local-scope Claude Code entry** now says to re-run
+  `eff print-config` in that folder with `--scope local` (a user-scope replacement would not reach it),
+  and a `projects` key in Claude Desktop's config is no longer read (Desktop has no local scope). CLI
+  text only. `tests/cli/doctor-local-scope.test.ts` runs the sibling's local-scope cases against
+  doctor's session model.
+- **Yahoo port P1: the two-process publish test is deterministic.** The child holds the job lock until
+  the parent has made its attempt (a `release` line on stdin, bounded at 60 s), so a slow start on a
+  loaded shard can no longer let both publish. An audit with every fast-check property disabled found
+  no branch of a 100 %-gated file that only a random property reaches.
+- **Parked for the batched Lane 2 round (R21-3): the sibling's lineup tie fix** (totals in player-key
+  order, changes chosen from the players, never the solve's tie-breaks). It changes
+  `espn_analyze_lineup`'s `swaps[]` and `delta_vs_next` bands when two bench players enter at once, so
+  it was reverted on the branch and kept as `docs/scratch/parked/yahoo-p1-lineup-ties.patch`.
 
 - **The roster Skills play the long game** (owner's request after the 2026-12-09 briefing that said
   moves barely mattered because the bye was clinched). Two new shared references,
