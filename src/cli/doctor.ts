@@ -7,6 +7,8 @@
 // 0600/0700, after `--yes` or a y/N answer on a terminal; `--ack <check>` is the human
 // acknowledgement of an open health check (src/domain/league/types.ts CheckAcknowledger "doctor").
 // Ported from sibling @5daa625, adapted (the ESPN rows: credential store, drift, gates, online).
+// Row 2's fix for a bad local-scope entry (re-run in its folder with `--scope local`): ported from
+// sibling @9b25e8c, adapted (plan 03 §4.2, §5 #2).
 import {
   accessSync,
   chmodSync,
@@ -597,6 +599,9 @@ async function launchConfigRow(
   let pluginHard = false;
   let desktopHard = false;
   let entryHard = false;
+  /** A Claude Code local-scope entry has a hard problem: a user-scope replacement would not reach
+   * its folder, where the narrower local entry is what Claude Code starts (sibling QA-2-063). */
+  let localHard = false;
   let found = 0;
   const codeRegistrations: ClientEntry[] = [];
   /** Every Claude Code registration, declined and absent ones too (the keep rule sees none of
@@ -722,6 +727,7 @@ async function launchConfigRow(
       for (const x of p.soft) details.push(`${where}: warning: ${x}`);
       if (p.hard.length > 0) {
         hard = entryHard = true;
+        if (e.scope === "local") localHard = true;
         if (s.client === "desktop") desktopHard = true;
       }
       if (p.soft.length > 0) soft = true;
@@ -1189,7 +1195,11 @@ async function launchConfigRow(
               : null,
           ]
         : [
-            "replace the entry with the output of `eff print-config --client desktop` (or --client code)",
+            `replace the entry with the output of \`eff print-config --client desktop\` (or --client code)${
+              localHard
+                ? "; for a local-scope entry run that command in a terminal in its folder with `--scope local` in place of `--scope user`"
+                : ""
+            }`,
             duplicateFix,
           ]
       )

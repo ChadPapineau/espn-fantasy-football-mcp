@@ -677,7 +677,8 @@ export interface ServerMap {
 /**
  * Every `mcpServers` map of a client config with its scope: the top-level one (Claude Desktop;
  * Claude Code's user scope) and each `projects["<dir>"].mcpServers` (Claude Code's LOCAL scope —
- * `claude mcp add`'s default — which a cookie pasted into an `--env` lands in).
+ * `claude mcp add`'s default — which a cookie pasted into an `--env` lands in). Claude Desktop's
+ * config is read at its top level only.
  */
 export function scopedServerMaps(client: "desktop" | "code", parsed: unknown): ServerMap[] {
   if (!isObj(parsed)) return [];
@@ -688,7 +689,8 @@ export function scopedServerMaps(client: "desktop" | "code", parsed: unknown): S
       dir: null,
       servers: parsed.mcpServers,
     });
-  if (isObj(parsed.projects))
+  // Claude Desktop has no local scope: a `projects` key in its config is never read (sibling @9b25e8c)
+  if (client === "code" && isObj(parsed.projects))
     for (const [dir, p] of Object.entries(parsed.projects).slice(0, MAX_CLIENT_PROJECTS))
       if (isObj(p) && isObj(p.mcpServers)) out.push({ scope: "local", dir, servers: p.mcpServers });
   return out;
