@@ -10,6 +10,36 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
 
 ### Added
 
+- **`eff self-update`: an opt-in launchd job keeps the runtime clone on a CI-green `main` (the owner's
+  decision of 2026-12-09, "Both (Recommended)").** Daily at 04:50 the `self-update` job fetches
+  `main` anonymously over https (a scratch `HOME`, no global or system git configuration: none of
+  the owner's credentials goes with it; an insteadOf rule that rewrites the URL refuses the run) and
+  fast-forwards only to a commit whose newest `ci`, `docs` and `secrets` push runs on `main`, in and
+  from the canonical repository, are all green (one keyless GitHub REST read; `api.github.com` sits
+  in a separate host list neither of the server's modes uses; a process with
+  `NODE_TLS_REJECT_UNAUTHORIZED=0` refuses). It stages the commit in a detached worktree under the
+  cache (`npm ci --ignore-scripts` from the lockfile, the build, `version`, `help` and the stdio
+  smoke in fixture mode), then applies it under an `APPLYING` marker bound to the checkout and to
+  the tree's status before the merge: `git merge --ff-only`, the staged `dist/` (and
+  `node_modules/` when an install input changed) swapped in by renames, and the smoke again. A
+  failure rolls back with no network and only from a state the job made (the trees by rename first,
+  then `reset --keep`); a clone the owner moved is never reset; an interrupted apply that had
+  completed is kept when it passes the smoke (a build live for hours may have migrated the store)
+  and held when it fails; a fast-forward that stopped part-way, or a rollback that cannot end with a
+  build that passes the smoke, holds the job with the exact fix (`HOLD`, `eff doctor` row 11, one
+  alarm). Its lock is taken over only when its process is gone or the lock predates the last boot,
+  never for its age alone (a run a sleeping Mac suspended is alive). Retry outcomes (pending CI,
+  GitHub unavailable, a failed fetch, a locked index, a held lock, another checkout's marker) are
+  quiet until they have lasted three days, then notified once per streak and a doctor warning.
+  Installed only when named (`eff install-launchd --jobs self-update`): a plain `eff
+  install-launchd` or `--jobs all` never installs it, and doctor and status never call it missing;
+  `eff uninstall` removes its work dir. Two independent security reviews (the trust boundary and
+  network; the failure paths) found no way in for anyone without push access to `main`, and a set of
+  robustness defects; each was fixed with a test that fails without it, or is listed as a known
+  limit, and one verification round of the fixes found no new high-severity defect. It trusts
+  `main`: whoever can push a CI-green commit there gets it run as the owner within a day (README,
+  "Keeping the runtime clone current", with its limits). No tool output changes (R21-1).
+
 - **Yahoo port P1: `scripts/dev/a17-check.mjs` (R21-4).** A dev script, ported from the sibling, that
   runs Claude Code headlessly against the fixture server's `core` toolset and reports whether Claude
   Code shows a tool's `structuredContent` to the model (plan 10 A11b's copy count). It stops the CLI's
