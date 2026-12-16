@@ -38,7 +38,7 @@ changes tool output (a new field); the owner merged it to `main` as an in-season
 `tests/mcp/waivers-budget-room.test.ts` went 468 → 440 for the field. Skills still say "after `next_run_at`":
 the Lane 2 round should add "if `next_run_basis` is not `status`, say the time is a guess".
 
-## ▶ NEXT STEP — the rulings of 2026-12-09 (§R21) and release v0.1.0: `v0.1.0` tagged on `main`; the roadmap's output-neutral stages and the Yahoo port's batch P1 on `main`; next: the Yahoo season-fresh port (batch P2) before the 2027 preseason and one batched Lane 2 round in the off-season
+## ▶ NEXT STEP — the rulings of 2026-12-09 (§R21) and release v0.1.0: `v0.1.0` tagged on `main`; the roadmap's output-neutral stages, the Yahoo port's batch P1 and the opt-in `eff self-update` on `main`; next: the Yahoo season-fresh port (batch P2) before the 2027 preseason and one batched Lane 2 round in the off-season
 
 **Orchestrator, 2026-12-09, early morning ET.** The owner ruled §R21 (`docs/plan/changelog.md`):
 
@@ -60,8 +60,8 @@ the Lane 2 round should add "if `next_run_basis` is not `status`, say the time i
 Desktop chat automatically, and chose "Both (Recommended)": (1) the chat installs a committed, Skills-only plugin,
 `plugins/espn-fantasy-football-chat/`, from this repository's marketplace and syncs it (README "Claude Desktop chat: the
 Skills"); its lock bumps the version on every content change and the unit suite refuses a stale copy; (2) an opt-in
-`eff self-update` launchd job keeps the `~/src` runtime clone on CI-green `main` (branch `build/self-update`; it lands
-after its security-review fixes). Owner's one-time steps: add the marketplace with Sync automatically, install
+`eff self-update` launchd job keeps the `~/src` runtime clone on CI-green `main` (on `main` from 2026-12-16 after two
+independent security reviews and their fixes; the owner opts in: README "Keeping the runtime clone current"). Owner's one-time steps: add the marketplace with Sync automatically, install
 `espn-fantasy-football-chat`, remove any uploaded zip, `claude plugin disable espn-fantasy-football-chat@synced`.
 Unverified: the personal-marketplace sync interval (Anthropic's docs are silent); watch the first Skill change.
 
@@ -231,6 +231,49 @@ output-neutral stage that can land under R21-1, and their output changes wait fo
   red). Left as before `59b6c16`: only the first 1,000 `projects` records are read, and a cookie-shaped
   directory name can pass the output redaction the same way in Claude Code's local-scope lines. CLI
   only. The runtime clone is still at `7899a4e`; its rebuild waits for the owner's OK.
+- 2026-12-16: **`eff self-update` on `main`** (the owner's 2026-12-09 decision, "Both (Recommended)", part 2).
+  `build/self-update` (`b36a233`, `5a8b3ed` on the old base `8055c5a`) merged `main` `affb9cd` with a merge commit
+  (`7c3aee6`; `main.ts` kept both the `integrity` and `self-update` commands; `doctor.ts` merged cleanly, so
+  `4893eef`/`a277554`'s secrecy reads and the row-11 self-update line both stand). Two independent adversarial
+  reviews (the trust boundary and network; the failure paths), their fixes with tests that fail without them, one
+  verification round of the fixes (no new high-severity defect) and its fixes, which the verifiers' own scripts
+  re-ran:
+  - `6ecdd5c` (trust): the fetch is anonymous https to the canonical URL whatever origin's form, with a scratch
+    `HOME`, `GIT_CONFIG_GLOBAL=/dev/null`, and the extra-header, cookie-file and certificate settings overridden
+    (also at that URL, `1af1de9`): no `~/.netrc`, credential helper, ssh key or agent; an insteadOf rewrite of
+    that URL refuses the run; `NODE_TLS_REJECT_UNAUTHORIZED=0` refuses the run; the CI gate counts only the newest
+    run per workflow (ties by id, a full tie never hides a failure), at its exact path, in and from the canonical
+    repository; the missing-run grace starts when the job first saw the target; a three-day streak of retry
+    outcomes is notified once per streak and warns in doctor row 11; the scratch `HOME` is wiped every run;
+    `node_modules` is swapped when any install input changed.
+  - `a90a01f` + `1af1de9` (failure paths): the `APPLYING` marker is bound to its checkout (sha256 of the real
+    path) and records whether `node_modules` is swapped and the tree's status before the merge; recovery keeps a
+    completed apply that passes the smoke (roll forward), holds one that fails (never a rollback of a build that
+    may have migrated the store), and holds a fast-forward that stopped part-way (`merge_stopped`); a rollback acts
+    only from HEAD at the old commit or the target (the swapped trees by rename first, then `reset --keep`), never
+    resets a clone the owner moved, and holds when no build that passes the smoke is left; the marker is dropped
+    only once `HOLD` is written; HEAD, the build inputs and git's index lock are re-checked before the merge; the
+    lock is taken over only when its process is gone or it predates the last boot (`a90a01f`'s 3-hour age rule
+    let a second run take a suspended run's lock — narrowed in `1af1de9`); a FIFO or symlink never blocks or is
+    followed; the work dir must be private; doctor row 11 reads `HOLD`, `APPLYING` and the lock itself; `eff
+    uninstall` removes the work dir.
+  Limits (README "Keeping the runtime clone current", or here): push access to `main` is code execution as the
+  owner within a day, and a commit's own workflows decide "green" (the owner's options: a ruleset requiring the
+  three status checks on `main`, which fast-forward pushes of CI-green shas pass; signed commits; an apply
+  delay); a proxy or CA file in the clone's own `.git/config` still applies to the fetch; a tag literally named
+  `main` would count as a `main` push run (push access only); a rollback after another job ran the new build and
+  it migrated the store leaves the old build refusing it; SIGTERM is not trapped (the marker recovers a kill); a
+  pid reused without a reboot holds the lock until the three-day stall alarm; the merge runs a few seconds before
+  the renames; a live `node_modules` not installed by `npm ci` makes every live smoke fail (rolled back,
+  notified); a plain `eff install-launchd` does not refresh an installed self-update plist (re-run with `--jobs
+  self-update` after a Node upgrade); the job runs `npm ci` and the build without the development heavy lock; a
+  roll-forward leaves the killed run's stage worktree until the next staging; a transient read error on a good
+  marker reads as untrusted (held); uninstall says nothing of the `HOLD` and marker it removes.
+  `5a8b3ed`'s fixes were checked against its own commit message and the three items the vault names (interrupted
+  apply, the staged `node_modules` swap, `SSH_AUTH_SOCK`); the first review's full nine-item list is not in the
+  repository. Local gate green (16 steps green on a clean tree at `0de9d1f`: 16,163 unit tests passed and 11 skipped, coverage 97.61/92.49/98.81/98.53, 230 process tests, `npm pack --dry-run` 883 files). CI green on `build/self-update` (`ci` 49734069860 (attempt 3), `docs` 49734069791 (attempt 2), `secrets` 49734069804) and on
+  `main` (`ci` 49743777310, `docs` 49743777270, `secrets` 49743777275). **Not installed anywhere:** the owner opts in (README; the runtime clone, still at
+  `7899a4e`, first needs one manual `git pull --ff-only && npm ci && npm run build` on `main`).
 
 **The Yahoo season-fresh port (R21-4; the companion reuse plan).** Batch P2, the off-season "season-fresh
 core", before the 2027 preseason: the game calendar and season model (preseason, regular, postseason and
@@ -257,6 +300,27 @@ step, kickoff warnings and any new status or warning text are output changes and
      10's rates), after the output changes it covers have landed on the build branch (among them
      `docs/scratch/parked/yahoo-p1-lineup-ties.patch`, R21-5's Skill rules, and the deferred stages of the
      roadmap items).
+- **Open for the owner (2026-12-16):** opting in to `eff self-update` (README "Keeping the runtime clone current": one
+  manual update of `~/src` to `main`, then `node dist/cli.js install-launchd --jobs self-update`), and whether to narrow
+  its trust root (a ruleset requiring the three status checks on `main`; signed commits). Backlog from the landing,
+  for the owner to schedule (nothing changed):
+  - a seed-dependent flake that can turn `main`'s CI red at random: `tests/domain/analytics/seeding-median.test.ts:522`,
+    the vacuity guard `expect(flagged).toBeGreaterThan(0)`, got 0 on `ci` 49734069860 attempt 1 (ubuntu, shard 1/3;
+    green on the rerun). Fix: a guard that does not depend on the seed (a fixed seed or a forced flagged example).
+  - macOS timing bounds near their limits on GitHub's runners; one green `process (macOS)` took three attempts of
+    `ci` 49734069860. Attempt 1: `tests/store/reclog-scale.perf.test.ts` (71 ms against > 89 ms) and
+    `tests/store/reclog-week.perf.test.ts` (forWeek p95 25.7 ms against < 25 ms). Attempt 2: `tests/e2e/latency.test.ts`
+    startup under `EFF_TOOLSET=full`, 1086 ms against < 1 s (935 ms on attempt 3; `main`'s 12-15 weekly runs 921 and
+    917 ms).
+  - a lazy `import("./self-update.js")` in `src/cli/main.ts`: the static import adds about 5.6 ms (4 %) to the CLI's
+    startup imports (`node dist/cli.js --version`, medians of 40 runs, measured locally 2026-12-16), a small part of
+    that thin startup margin.
+  - the `docs` workflow's mermaid job pins only the top level
+    (`npx --yes -p @mermaid-js/mermaid-cli@11.17.0 -p puppeteer@25.12.0`), so the transitive versions float: on
+    `0de9d1f` (`docs` 49734069791 attempt 1) it fetched `@tanstack/virtual-core` 3.21.1 78 s after that version was
+    published and got an E404. CI runs whatever was published minutes earlier. Consider a committed lockfile for the
+    renderer tree, installed with `npm ci --ignore-scripts`, with a review row in `docs/plan/changelog.md` like the
+    other dependency rows.
 - **Still open from §R20 (the note below):** the owner's upload of the chat plugin, the phone-delivery
   choice (Remote Control) and the autopilot's times; the owner's own items listed there.
 
@@ -1361,3 +1425,4 @@ approving the plan accepts them unless Chad says otherwise.
 - 2026-12-01 — `main` fast-forwarded `894f7da` → `3086e1f` (5 commits, no merge commit, the no-reply identity) with CI green on `main` (`ci` 46605278289, `docs` 46605278258, `secrets` 46605278304); the runtime clone pulled it, built the chat plugin (`--check` OK) and ran `npm run build` at 03:46 ET (zips: full `359c27739600…`, short `494f224d683b…`).  Three independent read-only checks of `3086e1f` (sources, adversarial, league facts) found 22 distinct defects in the record, 3 significant, and a re-check of the corrections 13 more, 1 significant (R20-3's tool scope); the next commit corrects all of them. The league check's `src/` defect (`espn_get_league`'s `unverified_fields`) and R20-2's `eff doctor` model are open items. The first trade scan had assumed a first-round bye the league check found not yet clinched (standings read before the week's results were final); it was re-run over the rest of the season and logged again.
 - 2026-12-09 — Dependabot PR 12 reviewed under plan 04 §2 (`8055c5a`: prettier 3.10.2 applied; `eslint-plugin-import-x` 4.19.0 and `hyparquet` 1.34.1 declined) and `hyparquet` minor and patch updates held at 1.31.5 through the 2026 season (`3f61e4b`). The owner ruled §R21 (R21-1: an output-neutral `src/` change, proved byte-identical by tests, may reach `main` without a Lane 2 round; R21-2: a release is a tagged version, tag `v0.1.0` now; R21-3: one batched Lane 2 round in the off-season after the output-neutral stages of C12, C17, C25, C35 and C7; R21-4: the Yahoo season-fresh port before the 2027 preseason). The release commit bumps the version to 0.1.0 (`package.json`, the lockfile root, `src/version.ts`, both plugin manifests, the Skills' `metadata.version`), moves `[Unreleased]` into `CHANGELOG.md`'s `[0.1.0] - 2026-12-09`, makes `check-changelog.mjs` release a section over GitHub's 125,000-character body limit with its lead and a link (the section is about 137,000), and updates the README; `main` is fast-forwarded to it once CI is green, then `v0.1.0` is tagged there and `release.yml` publishes the Release.
 - 2026-12-09 — Release `v0.1.0`: the release commit `6cb7c5f` (CI green on `build/phase-1`: `ci` 48256165414, `docs` 48256164777, `secrets` 48256164614; the full local gate green on a clean worktree of it: 15,423 unit tests passed and 11 skipped, 230 process tests, `npm pack --dry-run` 0.1.0 with 831 files); `main` fast-forwarded `8055c5a` → `6cb7c5f` (no merge commit, the no-reply identity) with CI green on `main` (`ci` 48259885509, `docs` 48259885740, `secrets` 48259885674); the annotated tag `v0.1.0` pushed on `6cb7c5f`; `release.yml` run 48263837286 green (the full gate, `build`, `release`), and the GitHub Release `v0.1.0` carries `espn-fantasy-football-mcp-0.1.0.tgz` and its `.sha256` (verified). The runtime clone is not updated by this step.
+- 2026-12-16 — `eff self-update` on `main` (opt-in, not installed anywhere): `build/self-update` merged `main` `affb9cd` (`7c3aee6`), two independent security reviews and their fixes (`6ecdd5c`, `a90a01f`), one verification round and its fixes (`1af1de9`), the verifiers' own scripts re-run green, four pinning tests (`0de9d1f`), README and CHANGELOG (`de3adc0`). Local gate green (16 steps green on a clean tree at `0de9d1f`: 16,163 unit tests passed and 11 skipped, coverage 97.61/92.49/98.81/98.53, 230 process tests, `npm pack --dry-run` 883 files); CI green on `build/self-update` (`ci` 49734069860 (attempt 3), `docs` 49734069791 (attempt 2), `secrets` 49734069804); `main` fast-forwarded `affb9cd` → `0de9d1f`, CI green on `main` (`ci` 49743777310, `docs` 49743777270, `secrets` 49743777275). The runtime clone is still at `7899a4e`.
