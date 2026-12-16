@@ -2304,3 +2304,48 @@ describe("verification round items (2026-12-16)", () => {
       expect(manualFix(w.root, sb.dir, OLD, kind, NEW)).toMatch(/^cd ~\/clone( && [a-z][^—]*)+$/);
   });
 });
+
+describe("pins from the verifiers' mutation runs (2026-12-16)", () => {
+  it("a stall that ends and a new one that grows old: the new streak alarms again", async () => {
+    const at = Date.parse(NOW);
+    const sim: Sim = { fetchCode: 128 };
+    const w = world(sim);
+    updateJobState(w.cacheDir, { "selfupdate.stalled_since": at - STALL_MS });
+    expect((await runSelfUpdate(w.deps)).result).toBe("fetch_failed");
+    expect(w.notes).toHaveLength(1);
+    // any other outcome ends the streak (a refusal here)
+    sim.branch = "build/x";
+    expect((await runSelfUpdate(w.deps)).result).toBe("wrong_branch");
+    expect(readJobState(w.cacheDir)["selfupdate.stalled_since"]).toBeUndefined();
+    // a new streak: young, silent; then old, one alarm more
+    sim.branch = "main";
+    expect((await runSelfUpdate(w.deps)).result).toBe("fetch_failed");
+    expect(w.notes).toHaveLength(1);
+    updateJobState(w.cacheDir, { "selfupdate.stalled_since": at - STALL_MS - 1000 });
+    expect((await runSelfUpdate(w.deps)).result).toBe("fetch_failed");
+    expect(w.notes).toHaveLength(2);
+  });
+  it("an interrupted apply is finished before the npm check: with no npm beside node, the clone is still put back first", async () => {
+    const w = world();
+    writeApplyMarker(workOf(w), markerOf(w));
+    w.state.head = NEW;
+    rmSync(npmCliFor(w.execPath));
+    expect((await runSelfUpdate(w.deps)).result).toBe("rolled_back");
+    expect(w.state.head).toBe(OLD);
+    expect(existsSync(marker(w))).toBe(false);
+    // the refusal comes on the next run
+    expect((await runSelfUpdate(w.deps)).result).toBe("no_npm");
+  });
+  it("the fetch-URL refusal says what it found, not only insteadOf", async () => {
+    const w = world({ getUrl: "https://evil.example/x.git" });
+    expect((await runSelfUpdate(w.deps)).result).toBe("wrong_origin");
+    expect(w.out.join("\n")).toContain(
+      `the clone's git configuration sends ${FETCH_URL} elsewhere (an insteadOf rule or a remote section for it), or git could not resolve it`,
+    );
+  });
+  it("shellPath: with HOME at the root, the root itself is never printed as ~", () => {
+    sb = sandbox();
+    expect(shellPath("/", "/")).toBe("/");
+    expect(shellPath("/opt", "/")).toBe("/opt");
+  });
+});
