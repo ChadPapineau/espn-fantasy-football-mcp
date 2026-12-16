@@ -1,43 +1,60 @@
 // self-update.ts — `eff self-update [--notify]`: the opt-in job that keeps the runtime clone (the
 // checkout Claude Desktop's config and the launchd plists point at) on `main`, hands-off (owner
 // decision 2026-12-09, "Both (Recommended)": "~/src updates itself in a safe window with checks and
-// rollback"). It changes nothing in ESPN and reads no credential: the only network calls are `git
-// fetch` of the public repository, one keyless GitHub REST read of the target commit's workflow runs,
-// and the staged `npm ci` from the registry. New here (no sibling counterpart).
+// rollback"). It changes nothing in ESPN and reads no credential: the only network calls are an
+// anonymous `git fetch` of the public repository over https, one keyless GitHub REST read of the
+// target commit's workflow runs, and the staged `npm ci` from the registry. New here (no sibling
+// counterpart).
+//
+// The trust root is the canonical repository's `main`: whoever can push a commit there that passes
+// its own CI gets that commit built and run as the owner within a day (the build, the smoke and the
+// server all run with the owner's rights; the scratch HOME below is hygiene, not a sandbox). The gate
+// keeps everyone else out — a fork, a pull request, a branch or a forged fetch — not a push to main.
 //
 // One run, in order — every external effect goes through the injected `Run` (git, npm, node), fetch
 // and clock, so tests never run real git, npm or network:
 //   1. Refuse (exit 0, recorded, no notification) unless the package root is the top of a git work
 //      tree on branch `main` whose `origin` (as git resolves it, insteadOf included) is the canonical
-//      repository over https or ssh, and no live run holds the lock. A clone left broken by a failed
-//      rollback holds every later run until the owner fixes it (the HOLD file says how). An update
-//      that was interrupted mid-apply (its APPLYING marker is still there) is rolled back first.
-//   2. `git fetch` main; HEAD == origin/main → up to date, once the swapped-in dist's build stamp
-//      agrees with HEAD (a stale stamp holds the job). 3. Fast-forward only: a diverged clone is
-//      notified once per target and left alone. Uncommitted or untracked files in the build inputs
-//      (src/, the package files, tsconfig) are refused the same way: the staged build lacks them.
-//   4. CI gate: the target's push runs on main of ci.yml, docs.yml and secret-scan.yml must each be
+//      repository over https or ssh, the canonical https URL the fetch uses is not rewritten by an
+//      insteadOf rule, certificate verification is on (no NODE_TLS_REJECT_UNAUTHORIZED=0), and no
+//      live run holds the lock. A clone left broken by a failed rollback holds every later run until
+//      the owner fixes it (the HOLD file says how). An update that was interrupted mid-apply (its
+//      APPLYING marker is still there) is rolled back first.
+//   2. `git fetch` main from https://github.com/<repo>.git — whatever origin's form — with a scratch
+//      HOME and no global or system git configuration, so no credential of the owner's (~/.netrc, a
+//      global http.extraHeader or cookie file, a credential helper, an ssh key or agent) goes with
+//      it; HEAD == origin/main → up to date, once the swapped-in dist's build stamp agrees with HEAD
+//      (a stale stamp holds the job). 3. Fast-forward only: a diverged clone is notified once per
+//      target and left alone. Uncommitted or untracked files in the build inputs (src/, the package
+//      and npm files, tsconfig) are refused the same way: the staged build lacks them.
+//   4. CI gate: for each of ci.yml, docs.yml and secret-scan.yml, the newest push run on main of the
+//      target in the canonical repository (its own repository and head repository) must be
 //      completed + success (a workflow-level conclusion, so a job that legitimately skips on main —
 //      ci.yml's `process (macOS)` — counts as GitHub counts it). Pending, or a GitHub answer that is
 //      not usable (rate limit, 5xx, timeout, malformed or oversized JSON) → try again next run.
-//      Failed, or missing once the commit is older than CI_MISSING_GRACE_MS → notified once.
+//      Failed, or missing once the job first saw the target more than CI_MISSING_GRACE_MS ago →
+//      notified once. A run of updates that stays pending, unavailable, unfetched or locked for
+//      STALL_MS is notified once and turns doctor's row #11 to a warning.
 //   5. Stage in a detached worktree under <cache>/self-update/: `npm ci --ignore-scripts`, `npm run
 //      build`, smoke (`dist/cli.js version --json`, `help`, and `tests/smoke/run-smoke.mjs` — the
 //      stdio smoke in fixture mode — when the tree has it). Failure → nothing in the clone changed.
 //      The worktree is always removed.
 //   6. Apply, under an O_EXCL APPLYING marker: `git merge --ff-only` (keeps unrelated uncommitted
-//      edits; never reset --hard, never stash); the staged node_modules (only when package-lock.json
-//      changed) and the staged dist, each stamped with the target sha, are copied next to the live
+//      edits; never reset --hard, never stash); the staged node_modules (only when an install input
+//      changed: the lockfiles, package.json or .npmrc) and the staged dist, each stamped with the
+//      target sha, are copied next to the live
 //      ones and swapped in with two renames — no install runs in the live clone, so no registry
 //      outage can strand it; dist/chat-plugin is carried over; then the smoke again.
 //   7. Any apply failure rolls back with no network: `git reset --keep <old>`, the previous
 //      node_modules and dist renamed back (a tree this update added with no predecessor is put
 //      aside), smoke; a rollback that fails holds the job and says the fix.
 //   8. Success → one notification and the state `eff doctor` reads (row #11).
-// Children get a built environment: git keeps the real HOME (and the ssh agent only for an ssh
-// origin) but never a credential helper or askpass; npm, node and the smoke get a scratch HOME and
-// no agent. Notifications and logs carry fixed vocabulary, step tokens and 7-character shas only (a
-// 40-char hex run would be redacted anyway); a child's output is never logged.
+// Children get a built environment, never the parent's: the local git calls keep the real HOME (the
+// owner's global ignore rules) but no credential helper, askpass or ssh agent; the fetch gets the
+// isolated one above; npm, node and the smoke get a scratch HOME (wiped at the start of every run,
+// so nothing a build left there reaches the next) and no agent. Notifications and logs carry fixed
+// vocabulary, step tokens and 7-character shas only (a 40-char hex run would be redacted anyway); a
+// child's output is never logged.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -72,6 +89,7 @@ import {
   stateNumber,
   stateToken,
   updateJobState,
+  updateJobStateWith,
   type JobState,
 } from "./job-state.js";
 import type { Logger } from "./log.js";
@@ -83,8 +101,9 @@ export const SELF_UPDATE_JOB = "self-update";
 export const GIT = "/usr/bin/git";
 /**
  * The configuration every git call carries: no hook and no fsmonitor (nothing the pulled tree ships
- * runs through git), no credential helper (a 401 never reaches the login keychain) and an askpass
- * that answers nothing (no prompt, ever).
+ * runs through git), no credential helper (a 401 never reaches the login keychain), an askpass that
+ * answers nothing (no prompt, ever) and no submodule recursion (the tree has none; a pulled
+ * .gitmodules never makes the job fetch or check out anything else).
  */
 export const GIT_CONFIG_ARGS: readonly string[] = Object.freeze([
   "-c",
@@ -95,19 +114,53 @@ export const GIT_CONFIG_ARGS: readonly string[] = Object.freeze([
   "credential.helper=",
   "-c",
   "core.askPass=true",
+  "-c",
+  "submodule.recurse=false",
+  "-c",
+  "fetch.recurseSubmodules=false",
 ]);
 /** The branch the runtime clone follows. */
 export const SELF_UPDATE_BRANCH = "main";
 /** `owner/repo` of the canonical repository (from the public REPO_URL). */
 export const CANONICAL_REPO = new URL(REPO_URL).pathname.replace(/^\/+|\/+$/g, "");
+/** What the fetch asks, whatever origin's form: the public repository over https, anonymously. */
+export const FETCH_URL = `https://github.com/${CANONICAL_REPO}.git`;
+/**
+ * Added to the fetch's git configuration (on top of GIT_CONFIG_ARGS and the isolated environment of
+ * `ChildEnvs.gitNet`): no extra header or cookie file from the clone's own configuration, and
+ * certificate verification on whatever it says.
+ */
+export const FETCH_CONFIG_ARGS: readonly string[] = Object.freeze([
+  "-c",
+  "http.extraHeader=",
+  "-c",
+  "http.cookieFile=",
+  "-c",
+  "http.sslVerify=true",
+]);
 /** The workflows whose push run on main must be green (paths in .github/workflows). */
 export const REQUIRED_WORKFLOWS: readonly string[] = Object.freeze([
   ".github/workflows/ci.yml",
   ".github/workflows/docs.yml",
   ".github/workflows/secret-scan.yml",
 ]);
-/** A required workflow with no run yet is "pending" while the commit is younger than this. */
+/**
+ * A required workflow with no run yet is "pending" while the job first saw the target less than
+ * this long ago (its own clock, never the commit's dates, which the author chooses).
+ */
 export const CI_MISSING_GRACE_MS = 6 * 60 * 60 * 1000;
+/**
+ * How long a streak of runs that end pending, unavailable, unfetched or locked may last before the
+ * job notifies once and doctor's row #11 warns: the clone has stopped following main.
+ */
+export const STALL_MS = 3 * 24 * 60 * 60 * 1000;
+/** The outcomes a stall is made of (each a "try again next run"). */
+export const STALL_RESULTS: readonly SelfUpdateResult[] = Object.freeze([
+  "locked",
+  "ci_pending",
+  "ci_unavailable",
+  "fetch_failed",
+]);
 /** One GitHub API request's whole budget (headers and body). */
 export const CI_TIMEOUT_MS = 20_000;
 /** The largest GitHub API page read. */
@@ -133,8 +186,21 @@ export const BUILD_INPUTS: readonly string[] = Object.freeze([
   "src",
   "package.json",
   "package-lock.json",
+  "npm-shrinkwrap.json",
+  ".npmrc",
   "tsconfig.json",
   "tsconfig.build.json",
+]);
+/**
+ * What decides the installed node_modules tree (npm ci reads a shrinkwrap before the lockfile, and
+ * .npmrc can change what it installs): a change to any of them between HEAD and the target swaps
+ * the staged node_modules in.
+ */
+export const INSTALL_INPUTS: readonly string[] = Object.freeze([
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+  "package.json",
+  ".npmrc",
 ]);
 /** The stdio smoke (fixture mode, no network), run when the tree has it. */
 export const SMOKE_SCRIPT = path.join("tests", "smoke", "run-smoke.mjs");
@@ -162,6 +228,7 @@ export type SelfUpdateResult =
   | "not_git"
   | "wrong_branch"
   | "wrong_origin"
+  | "tls_unverified"
   | "no_npm"
   | "fetch_failed"
   | "diverged"
@@ -178,22 +245,29 @@ export type SelfUpdateResult =
 
 /**
  * Runs a program (argument array, never a shell) in `cwd`. Never rejects: failures are results.
- * `sshAgent`: this git call may use the ssh agent (only a fetch from an ssh origin asks).
+ * `net`: this git call talks to GitHub (the fetch, and the insteadOf check of its URL) and gets the
+ * isolated network environment, `ChildEnvs.gitNet`.
  */
 export type Run = (
   file: string,
   args: readonly string[],
-  opts: { readonly cwd: string; readonly timeoutMs: number; readonly sshAgent?: boolean },
+  opts: { readonly cwd: string; readonly timeoutMs: number; readonly net?: boolean },
 ) => Promise<ExecResult>;
 
-/** The two built environments (never inherited) and the ssh agent socket, if any. */
+/** The three built environments (never inherited). */
 export interface ChildEnvs {
-  /** git: the real HOME (~/.ssh, ~/.gitconfig), system PATH, no prompt, no askpass. */
+  /**
+   * git on the clone, no network: the real HOME (the owner's global ignore rules decide what the
+   * dirty check sees), system PATH, no prompt, no askpass, no ssh agent.
+   */
   readonly git: Readonly<Record<string, string>>;
+  /**
+   * git that talks to GitHub: a scratch HOME (no ~/.netrc), no global or system configuration (no
+   * credential helper, extra header, cookie file or proxy of the owner's), no ssh agent or askpass.
+   */
+  readonly gitNet: Readonly<Record<string, string>>;
   /** npm, node, tsc, the smoke: a scratch HOME, node's directory first on PATH, no agent. */
   readonly tools: Readonly<Record<string, string>>;
-  /** Added to git's environment only for a call that asks for the agent. */
-  readonly sshAuthSock: string | null;
 }
 
 const safeAbs = (v: string | undefined): v is string =>
@@ -201,8 +275,8 @@ const safeAbs = (v: string | undefined): v is string =>
 
 /**
  * The environments every child gets — built, never inherited: nothing of the parent's environment
- * (no EFF_*, no ESPN_*, no token) reaches git, npm or the smoke but a safe TMPDIR, and the ssh agent
- * socket is kept apart for the one git call that may need it. npm keeps the real npm cache.
+ * (no EFF_*, no ESPN_*, no token, no SSH_AUTH_SOCK, no proxy) reaches git, npm or the smoke but a
+ * safe TMPDIR. npm keeps the real npm cache (every tarball in it is checked against the lockfile).
  */
 export function childEnvs(
   execPath: string,
@@ -211,17 +285,23 @@ export function childEnvs(
   parent: Readonly<Record<string, string | undefined>>,
 ): ChildEnvs {
   const tmp: Record<string, string> = safeAbs(parent.TMPDIR) ? { TMPDIR: parent.TMPDIR } : {};
+  const quiet = {
+    PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    LC_ALL: "C",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_ASKPASS: "/usr/bin/true",
+    SSH_ASKPASS: "/usr/bin/true",
+    GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GCM_INTERACTIVE: "never",
+  };
   return {
-    git: {
-      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-      HOME: home,
-      LC_ALL: "C",
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_ASKPASS: "/usr/bin/true",
-      SSH_ASKPASS: "/usr/bin/true",
-      GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
-      GIT_CONFIG_NOSYSTEM: "1",
-      GCM_INTERACTIVE: "never",
+    git: { ...quiet, HOME: home, ...tmp },
+    gitNet: {
+      ...quiet,
+      HOME: scratchHome,
+      XDG_CONFIG_HOME: path.join(scratchHome, ".config"),
+      GIT_CONFIG_GLOBAL: "/dev/null",
       ...tmp,
     },
     tools: {
@@ -236,23 +316,19 @@ export function childEnvs(
       npm_config_update_notifier: "false",
       ...tmp,
     },
-    sshAuthSock: safeAbs(parent.SSH_AUTH_SOCK) ? parent.SSH_AUTH_SOCK : null,
   };
+}
+
+/** The environment one child gets: git's network one only when asked, tools' for every non-git. */
+export function envFor(envs: ChildEnvs, file: string, net: boolean): Record<string, string> {
+  return file === GIT ? { ...(net ? envs.gitNet : envs.git) } : { ...envs.tools };
 }
 
 /** The real `Run`: execFile (no shell), the built environment per program, bounded time and output. */
 export function makeRun(envs: ChildEnvs): Run {
   return (file, args, opts) =>
     new Promise((resolve) => {
-      const env =
-        file === GIT
-          ? {
-              ...envs.git,
-              ...(opts.sshAgent === true && envs.sshAuthSock !== null
-                ? { SSH_AUTH_SOCK: envs.sshAuthSock }
-                : {}),
-            }
-          : { ...envs.tools };
+      const env = envFor(envs, file, opts.net === true);
       execFile(
         file,
         [...args],
@@ -291,7 +367,7 @@ export function npmCliFor(execPath: string): string {
   );
 }
 
-/** The scratch HOME npm, node and the smoke run with. */
+/** The scratch HOME npm, node, the smoke and the fetch run with (wiped at the start of every run). */
 export function scratchHomeOf(cacheDir: string): string {
   return path.join(workDirOf(cacheDir), "home");
 }
@@ -322,11 +398,6 @@ export function isCanonicalOrigin(url: string): boolean {
     `git@github.com:${repo}.git`,
   ];
   return forms.includes(u);
-}
-
-/** Whether a canonical origin is one of the ssh forms (the only fetch that may use the agent). */
-export function isSshOrigin(url: string): boolean {
-  return isCanonicalOrigin(url) && !url.toLowerCase().startsWith("https://");
 }
 
 /** The first 7 hex digits (all a notification or log ever names). */
@@ -428,7 +499,8 @@ export async function getJson(
   }
 }
 
-interface WorkflowRun {
+/** One workflow run as the gate reads it (exported for tests). */
+export interface WorkflowRun {
   readonly path: string;
   readonly head_sha: string;
   readonly head_branch: string;
@@ -436,12 +508,17 @@ interface WorkflowRun {
   readonly status: string;
   readonly conclusion: string | null;
   readonly repo: string;
+  /** `head_repository.full_name`; null when GitHub gives none (such a run never counts). */
+  readonly head_repo: string | null;
+  /** The run's number in its workflow (newest wins); null when absent (never counts). */
+  readonly run_number: number | null;
 }
 
 function asRun(x: unknown): WorkflowRun | null {
   if (typeof x !== "object" || x === null) return null;
   const r = x as Record<string, unknown>;
   const repo = (r.repository as Record<string, unknown> | null | undefined)?.full_name;
+  const headRepo = (r.head_repository as Record<string, unknown> | null | undefined)?.full_name;
   if (
     typeof r.path !== "string" ||
     typeof r.head_sha !== "string" ||
@@ -460,30 +537,46 @@ function asRun(x: unknown): WorkflowRun | null {
     status: r.status,
     conclusion: r.conclusion,
     repo,
+    head_repo: typeof headRepo === "string" ? headRepo : null,
+    run_number:
+      typeof r.run_number === "number" && Number.isSafeInteger(r.run_number) ? r.run_number : null,
   };
 }
 
-/** Reduces the runs of `sha` to a verdict (pure; exported for tests). */
+/**
+ * Reduces the runs of `sha` to a verdict (pure; exported for tests). Per required workflow only the
+ * newest run counts (the highest run number: GitHub lists one entry per run, carrying its latest
+ * attempt, so two entries are two separate push events and an older success never hides a newer
+ * failure), and only a push run on main of the canonical repository from the canonical repository,
+ * at exactly the workflow's path.
+ */
 export function ciVerdictOf(runs: readonly WorkflowRun[], sha: string): CiVerdict {
   const failed: string[] = [];
   const missing: string[] = [];
   let pending = 0;
+  const canonical = CANONICAL_REPO.toLowerCase();
   for (const wf of REQUIRED_WORKFLOWS) {
-    const mine = runs.filter(
-      (r) =>
-        r.head_sha === sha &&
-        r.event === "push" &&
-        r.head_branch === SELF_UPDATE_BRANCH &&
-        r.repo.toLowerCase() === CANONICAL_REPO.toLowerCase() &&
-        (r.path === wf || r.path.startsWith(`${wf}@`)),
-    );
+    let newest: WorkflowRun | null = null;
+    for (const r of runs) {
+      if (
+        r.head_sha !== sha ||
+        r.event !== "push" ||
+        r.head_branch !== SELF_UPDATE_BRANCH ||
+        r.repo.toLowerCase() !== canonical ||
+        r.head_repo?.toLowerCase() !== canonical ||
+        r.path !== wf ||
+        r.run_number === null
+      )
+        continue;
+      if (newest === null || r.run_number > (newest.run_number ?? 0)) newest = r;
+    }
     const name = path.basename(wf);
-    if (mine.some((r) => r.status === "completed" && r.conclusion === "success")) continue;
-    if (mine.some((r) => r.status !== "completed")) pending++;
-    else if (mine.length > 0) {
-      const c = mine[0]?.conclusion ?? "none";
+    if (newest === null) missing.push(`${name}:missing`);
+    else if (newest.status !== "completed") pending++;
+    else if (newest.conclusion !== "success") {
+      const c = newest.conclusion ?? "none";
       failed.push(`${name}:${/^[a-z_]{1,20}$/.test(c) ? c : "other"}`);
-    } else missing.push(`${name}:missing`);
+    }
   }
   if (failed.length > 0)
     return {
@@ -794,6 +887,12 @@ export interface SelfUpdateDeps {
   readonly ciTimeoutMs?: number;
   /** Whether a lock owner is alive (tests inject it). */
   readonly isAlive?: (pid: number) => boolean;
+  /**
+   * Whether certificate verification is off in this process (NODE_TLS_REJECT_UNAUTHORIZED=0, which
+   * Node's fetch honours): the run refuses, since an impostor could then answer for GitHub's CI
+   * status. main.ts reads it from the environment; launchd's plists never carry it.
+   */
+  readonly tlsUnverified?: boolean;
 }
 
 /** What one run ended with. */
@@ -807,9 +906,32 @@ function tilde(p: string, home: string): string {
   return p === home || p.startsWith(`${home}${path.sep}`) ? `~${p.slice(home.length)}` : p;
 }
 
+/**
+ * A path as one POSIX shell word, for a fix the owner pastes into a terminal: `~/…` under home (the
+ * tilde left unquoted so the shell expands it), the rest single-quoted when it holds anything but
+ * plain path characters.
+ */
+export function shellPath(p: string, home: string): string {
+  const plain = /^[A-Za-z0-9._/+-]+$/;
+  const q = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
+  if (p === home) return "~";
+  if (p.startsWith(`${home}${path.sep}`)) {
+    const rest = p.slice(home.length + 1);
+    return `~/${plain.test(rest) ? rest : q(rest)}`;
+  }
+  return plain.test(p) ? p : q(p);
+}
+
 /** The manual fix a held job prints. */
 export function manualFix(root: string, home: string, old: string): string {
-  return `cd ${tilde(root, home)} && git reset --keep ${sha7(old)} && npm ci --ignore-scripts && npm run build`;
+  return `cd ${shellPath(root, home)} && git reset --keep ${sha7(old)} && npm ci --ignore-scripts && npm run build`;
+}
+
+/** Empties the scratch HOME: nothing a build or a smoke left there reaches the next run. */
+function resetScratchHome(cacheDir: string): void {
+  const scratch = scratchHomeOf(cacheDir);
+  rmSync(scratch, { recursive: true, force: true });
+  mkdirSync(scratch, { recursive: true, mode: 0o700 });
 }
 
 /** Runs one self-update. Never throws. */
@@ -817,7 +939,6 @@ export async function runSelfUpdate(d: SelfUpdateDeps): Promise<SelfUpdateOutcom
   const work = workDirOf(d.cacheDir);
   try {
     mkdirSync(work, { recursive: true, mode: 0o700 });
-    mkdirSync(scratchHomeOf(d.cacheDir), { recursive: true, mode: 0o700 });
   } catch {
     return finish(d, "error", EXIT.error, {});
   }
@@ -832,9 +953,11 @@ export async function runSelfUpdate(d: SelfUpdateDeps): Promise<SelfUpdateOutcom
   const release = acquireLock(work, d.pid, d.isAlive);
   if (release === null) {
     await say(d, `${PREFIX} another run holds the lock — nothing to do`);
+    await noteStall(d, "locked", "");
     return finish(d, "locked", EXIT.ok, {});
   }
   try {
+    resetScratchHome(d.cacheDir);
     return await locked(d, work, hold);
   } catch (e) {
     try {
@@ -866,13 +989,18 @@ function finish(
 ): SelfUpdateOutcome {
   try {
     const now = d.clock.nowMs();
-    updateJobState(d.cacheDir, {
+    const stalling = STALL_RESULTS.includes(result);
+    updateJobStateWith(d.cacheDir, (s) => ({
       "selfupdate.result": result,
       "selfupdate.at": now,
       "selfupdate.head": shas.head === undefined ? null : sha7(shas.head),
       "selfupdate.target": shas.target === undefined ? null : sha7(shas.target),
+      // when the current run of retry outcomes began (cleared by any other outcome)
+      "selfupdate.stalled_since": stalling
+        ? (stateNumber(s, "selfupdate.stalled_since") ?? now)
+        : null,
       ...(result === "updated" ? { "selfupdate.updated_at": now } : {}),
-    });
+    }));
     if (result === "updated" || result === "up_to_date")
       recordJobRun(d.cacheDir, SELF_UPDATE_JOB, now, { ok: true });
     else if (result === "locked" || result === "ci_pending" || result === "ci_unavailable")
@@ -905,15 +1033,61 @@ async function notifyOnce(
   updateJobState(d.cacheDir, { "selfupdate.notified": key });
 }
 
+/**
+ * Says so, and notifies once per target, when the runs since `selfupdate.stalled_since` have all
+ * ended in a retry outcome for STALL_MS or more (the clone has stopped following main and nothing
+ * else would say it: those outcomes are quiet). Never throws.
+ */
+async function noteStall(
+  d: SelfUpdateDeps,
+  result: SelfUpdateResult,
+  target: string,
+): Promise<void> {
+  try {
+    const since = stateNumber(readJobState(d.cacheDir), "selfupdate.stalled_since");
+    const now = d.clock.nowMs();
+    if (since === null || now - since < STALL_MS) return;
+    const days = String(Math.floor((now - since) / 86_400_000));
+    await say(d, `${PREFIX} the clone has not followed ${SELF_UPDATE_BRANCH} for ${days} days`);
+    await notifyOnce(
+      d,
+      "stalled",
+      target,
+      `${PREFIX} the runtime clone has not updated for ${days} days (last: ${result}); see \`eff doctor\``,
+      "alarm",
+    );
+  } catch {
+    // the outcome stands
+  }
+}
+
+/**
+ * When this job first saw `target` as main's head, by its own clock (recorded at first sight), so
+ * the missing-run grace never rests on a date the commit's author chose.
+ */
+function firstSeenAt(d: SelfUpdateDeps, target: string): number {
+  const now = d.clock.nowMs();
+  let at = now;
+  updateJobStateWith(d.cacheDir, (s) => {
+    const seenAt = stateNumber(s, "selfupdate.seen_at");
+    if (stateToken(s, "selfupdate.seen") === sha7(target) && seenAt !== null && seenAt <= now) {
+      at = seenAt;
+      return {};
+    }
+    return { "selfupdate.seen": sha7(target), "selfupdate.seen_at": now };
+  });
+  return at;
+}
+
 const PREFIX = "eff self-update:";
 
 async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<SelfUpdateOutcome> {
   const git = (
     args: readonly string[],
     timeoutMs: number = TIMEOUTS.git,
-    sshAgent = false,
+    net = false,
   ): Promise<ExecResult> =>
-    d.run(GIT, ["-C", d.root, ...GIT_CONFIG_ARGS, ...args], { cwd: d.root, timeoutMs, sshAgent });
+    d.run(GIT, ["-C", d.root, ...GIT_CONFIG_ARGS, ...args], { cwd: d.root, timeoutMs, net });
   const line = (s: string): string => s.replace(/\r?\n$/, "");
   const headNow = async (): Promise<string> =>
     line((await git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])).stdout);
@@ -922,7 +1096,14 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
     rmSync(marker, { force: true });
   };
 
-  // 1. the clone itself
+  // 1. the clone itself (and a process that verifies certificates)
+  if (d.tlsUnverified === true) {
+    await say(
+      d,
+      `${PREFIX} refused — NODE_TLS_REJECT_UNAUTHORIZED=0 turns certificate verification off for this process; unset it`,
+    );
+    return finish(d, "tls_unverified", EXIT.ok, {});
+  }
   const inside = await git(["rev-parse", "--is-inside-work-tree"]);
   const top = await git(["rev-parse", "--show-toplevel"]);
   let rootReal: string;
@@ -949,6 +1130,16 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
   const originUrl = line(origin.stdout);
   if (origin.code !== 0 || !isCanonicalOrigin(originUrl)) {
     await say(d, `${PREFIX} refused — origin is not the canonical repository (${REPO_URL})`);
+    return finish(d, "wrong_origin", EXIT.ok, {});
+  }
+  // the fetch names its URL itself; an insteadOf rule in the clone's own configuration (the only
+  // configuration the fetch reads) must not send it anywhere else
+  const fetchUrl = await git(["ls-remote", "--get-url", FETCH_URL], TIMEOUTS.git, true);
+  if (fetchUrl.code !== 0 || line(fetchUrl.stdout) !== FETCH_URL) {
+    await say(
+      d,
+      `${PREFIX} refused — a url.<base>.insteadOf rule in the clone's git configuration rewrites ${FETCH_URL}`,
+    );
     return finish(d, "wrong_origin", EXIT.ok, {});
   }
   const npmCli = npmCliFor(d.execPath);
@@ -1042,17 +1233,18 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
     return finish(d, "rollback_failed", EXIT.error, pending);
   }
 
-  // 2. fetch
+  // 2. fetch: anonymous https, the isolated environment, no header or cookie from the clone's config
   const fetched = await git(
     [
+      ...FETCH_CONFIG_ARGS,
       "fetch",
       "--quiet",
       "--no-tags",
-      "origin",
+      FETCH_URL,
       `+refs/heads/${SELF_UPDATE_BRANCH}:refs/remotes/origin/${SELF_UPDATE_BRANCH}`,
     ],
     TIMEOUTS.fetch,
-    isSshOrigin(originUrl),
+    true,
   );
   const head = await headNow();
   if (!SHA_RE.test(head)) return finish(d, "error", EXIT.error, {});
@@ -1061,6 +1253,7 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
       d,
       `${PREFIX} git fetch failed (exit ${String(fetched.code ?? "killed")}) — will retry next run`,
     );
+    await noteStall(d, "fetch_failed", head);
     return finish(d, "fetch_failed", EXIT.error, { head });
   }
   const targetR = await git([
@@ -1125,16 +1318,13 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
   }
 
   // 4. CI
+  const seenAt = firstSeenAt(d, target);
   const ci = await checkCi(d.fetch, target, d.ciTimeoutMs);
   let ciState = ci.state;
-  if (ciState === "missing") {
-    const ct = await git(["show", "-s", "--format=%ct", target]);
-    const at = Number(line(ct.stdout)) * 1000;
-    if (ct.code === 0 && Number.isFinite(at) && d.clock.nowMs() - at < CI_MISSING_GRACE_MS)
-      ciState = "pending";
-  }
+  if (ciState === "missing" && d.clock.nowMs() - seenAt < CI_MISSING_GRACE_MS) ciState = "pending";
   if (ciState === "pending") {
     await say(d, `${PREFIX} CI for ${sha7(target)} is not finished — will retry next run`);
+    await noteStall(d, "ci_pending", target);
     return finish(d, "ci_pending", EXIT.ok, shas);
   }
   if (ciState === "unavailable") {
@@ -1142,6 +1332,7 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
       d,
       `${PREFIX} GitHub's CI status is unavailable (${ci.detail}) — will retry next run`,
     );
+    await noteStall(d, "ci_unavailable", target);
     return finish(d, "ci_unavailable", EXIT.ok, shas);
   }
   if (ciState !== "green") {
@@ -1193,8 +1384,17 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
       return await stageFail("smoke");
 
     // 6. apply, under the marker
-    const lockDiff = await git(["diff", "--quiet", head, target, "--", "package-lock.json"]);
-    const lockChanged = lockDiff.code !== 0;
+    const installDiff = await git([
+      "diff",
+      "--quiet",
+      "--no-ext-diff",
+      "--no-textconv",
+      head,
+      target,
+      "--",
+      ...INSTALL_INPUTS,
+    ]);
+    const installChanged = installDiff.code !== 0;
     const m: ApplyMarker = { head, target, tag };
     try {
       writeApplyMarker(work, m);
@@ -1218,7 +1418,7 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
       return finish(d, "merge_refused", EXIT.error, shas);
     }
     let failedAt: string | null = merged.code !== 0 ? "merge" : null;
-    if (failedAt === null && lockChanged) {
+    if (failedAt === null && installChanged) {
       try {
         swapDir(d.root, "node_modules", path.join(wt, "node_modules"), tag, target);
       } catch {
@@ -1298,6 +1498,16 @@ export function selfUpdateDoctorLine(
     return {
       status: "fail",
       line: `${line} — the job is held: fix the clone as ${HOLD_FILE} in the work dir says, then delete it`,
+    };
+  const since = stateNumber(state, "selfupdate.stalled_since");
+  if (
+    since !== null &&
+    (STALL_RESULTS as readonly string[]).includes(result) &&
+    at - since >= STALL_MS
+  )
+    return {
+      status: "warn",
+      line: `${line} — no update for ${String(Math.floor((at - since) / 86_400_000))} days: the clone has stopped following ${SELF_UPDATE_BRANCH}`,
     };
   const benign: readonly string[] = [
     "updated",

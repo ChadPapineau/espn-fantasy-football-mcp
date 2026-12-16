@@ -34,10 +34,14 @@ import type { Notifier, NotifyResult } from "../../src/cli/notify.js";
 import {
   CANONICAL_REPO,
   CI_MISSING_GRACE_MS,
+  FETCH_CONFIG_ARGS,
+  FETCH_URL,
   GIT,
   HOLD_FILE,
+  INSTALL_INPUTS,
   REQUIRED_WORKFLOWS,
   SELF_UPDATE_JOB,
+  STALL_MS,
   acquireLock,
   checkCi,
   ciRunsUrl,
@@ -48,7 +52,7 @@ import {
   childEnvs,
   cleanSwapDebris,
   distStampMismatch,
-  isSshOrigin,
+  envFor,
   readApplyMarker,
   writeApplyMarker,
   getJson,
@@ -60,11 +64,14 @@ import {
   restoreDir,
   runSelfUpdate,
   selfUpdateDoctorLine,
+  scratchHomeOf,
   sha7,
+  shellPath,
   swapDir,
   workDirOf,
   type Run,
   type SelfUpdateDeps,
+  type WorkflowRun,
 } from "../../src/cli/self-update.js";
 import { SELF_UPDATE_HOSTS, allowListFor } from "../../src/http/allowlist.js";
 import { REPO_URL } from "../../src/http/client.js";
@@ -87,7 +94,7 @@ interface Call {
   readonly file: string;
   readonly args: readonly string[];
   readonly cwd: string;
-  readonly sshAgent: boolean;
+  readonly net: boolean;
 }
 
 /** `-C <root>` plus the fixed git configuration. */
@@ -103,14 +110,16 @@ interface Sim {
   fetchCode?: number;
   ancestor?: number;
   dirty?: string;
+  /** An install input (the lockfiles, package.json, .npmrc) differs between HEAD and the target. */
   lockChanged?: boolean;
+  /** What `ls-remote --get-url <FETCH_URL>` prints (an insteadOf rule rewrites it). */
+  getUrl?: string;
   /** Step keys that exit 1: wt-add, stage-npm-ci, stage-build, stage-smoke, stage-version, merge,
    *  merge-moves (merge exits 1 but HEAD moved), apply-smoke, reset, rb-smoke; apply-throw: the
    *  apply smoke throws (a kill mid-apply). */
   fail?: readonly string[];
   /** Build produces no dist/cli.js. */
   noEntry?: boolean;
-  commitAgeMs?: number;
 }
 
 interface World {
@@ -141,7 +150,9 @@ function runsBody(
       event: "push",
       status: o.status,
       conclusion: o.conclusion,
+      run_number: 7,
       repository: { full_name: CANONICAL_REPO },
+      head_repository: { full_name: CANONICAL_REPO },
     };
   }).filter((r) => over[path.basename(r.path)]?.status !== "absent");
   return { total_count: runs.length + extra.length, workflow_runs: [...runs, ...extra] };
@@ -181,9 +192,12 @@ function world(sim: Sim = {}, fetchFn?: FetchLike, notify = true): World {
     stderr: "",
   });
   const run: Run = (file, args, opts) => {
-    calls.push({ file, args: [...args], cwd: opts.cwd, sshAgent: opts.sshAgent === true });
+    calls.push({ file, args: [...args], cwd: opts.cwd, net: opts.net === true });
     if (file === GIT) {
-      const a = args.slice(PREFIX_LEN);
+      const rest = args.slice(PREFIX_LEN);
+      const fetchConf =
+        rest.length > FETCH_CONFIG_ARGS.length && FETCH_CONFIG_ARGS.every((x, i) => rest[i] === x);
+      const a = fetchConf ? rest.slice(FETCH_CONFIG_ARGS.length) : rest;
       const sub = a.join(" ");
       if (sub === "rev-parse --is-inside-work-tree")
         return Promise.resolve(res(0, `${sim.inside ?? "true"}\n`));
@@ -193,6 +207,8 @@ function world(sim: Sim = {}, fetchFn?: FetchLike, notify = true): World {
         return Promise.resolve(res(0, `${sim.branch ?? "main"}\n`));
       if (sub === "remote get-url origin")
         return Promise.resolve(res(0, `${sim.origin ?? ORIGIN}\n`));
+      if (sub === `ls-remote --get-url ${FETCH_URL}`)
+        return Promise.resolve(res(0, `${sim.getUrl ?? FETCH_URL}\n`));
       if (a[0] === "fetch") return Promise.resolve(res(sim.fetchCode ?? 0));
       if (sub === "rev-parse --verify --quiet HEAD^{commit}")
         return Promise.resolve(res(0, `${state.head}\n`));
@@ -200,10 +216,6 @@ function world(sim: Sim = {}, fetchFn?: FetchLike, notify = true): World {
         return Promise.resolve(res(0, `${target}\n`));
       if (a[0] === "merge-base") return Promise.resolve(res(sim.ancestor ?? 0));
       if (a[0] === "status") return Promise.resolve(res(0, sim.dirty ?? ""));
-      if (a[0] === "show") {
-        const at = Date.parse(NOW) - (sim.commitAgeMs ?? CI_MISSING_GRACE_MS * 2);
-        return Promise.resolve(res(0, `${String(Math.floor(at / 1000))}\n`));
-      }
       if (a[0] === "worktree" && a[1] === "add") {
         if (fails.has("wt-add")) return Promise.resolve(res(128));
         const wt = a[a.length - 2] ?? "";
@@ -479,12 +491,35 @@ describe("fetch, up to date, diverged, local edits", () => {
     expect(await runSelfUpdate(w.deps)).toEqual({ result: "fetch_failed", code: 1 });
     expect(w.notes).toEqual([]);
   });
-  it("the fetch names main explicitly, no tags", async () => {
+  it("the fetch names the canonical https URL and main explicitly, no tags", async () => {
     const w = world({ target: OLD });
     await runSelfUpdate(w.deps);
     expect(gitSubs(w)).toContain(
-      "fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main",
+      `${FETCH_CONFIG_ARGS.join(" ")} fetch --quiet --no-tags ${FETCH_URL} +refs/heads/main:refs/remotes/origin/main`,
     );
+    expect(FETCH_URL).toBe(`https://github.com/${CANONICAL_REPO}.git`);
+    expect(FETCH_CONFIG_ARGS).toEqual([
+      "-c",
+      "http.extraHeader=",
+      "-c",
+      "http.cookieFile=",
+      "-c",
+      "http.sslVerify=true",
+    ]);
+  });
+  it("an insteadOf rule in the clone's config that rewrites the fetch URL → refused, nothing fetched", async () => {
+    for (const rewritten of [
+      `git@github.com:${CANONICAL_REPO}.git`,
+      "https://evil.example/x.git",
+    ]) {
+      const w = world({ getUrl: rewritten });
+      expect(await runSelfUpdate(w.deps)).toEqual({ result: "wrong_origin", code: 0 });
+      expect(w.out.join("\n")).toContain("insteadOf");
+      expect(gitSubs(w).some((x) => x.includes(" fetch "))).toBe(false);
+      expect(w.fetchUrls).toEqual([]);
+      sb.cleanup();
+    }
+    sb = sandbox();
   });
   it("HEAD == origin/main → up to date, no GitHub request, recorded ok", async () => {
     const w = world({ target: OLD });
@@ -513,7 +548,7 @@ describe("fetch, up to date, diverged, local edits", () => {
     expect(w.fetchUrls).toEqual([]);
     const status = gitSubs(w).find((s) => s.startsWith("status"));
     expect(status).toBe(
-      "status --porcelain=v1 --untracked-files=all -- src package.json package-lock.json tsconfig.json tsconfig.build.json",
+      "status --porcelain=v1 --untracked-files=all -- src package.json package-lock.json npm-shrinkwrap.json .npmrc tsconfig.json tsconfig.build.json",
     );
   });
 });
@@ -583,49 +618,111 @@ describe("the CI gate", () => {
     expect(w.notes[0]?.text).toContain("1 workflow(s)");
     expect(distText(w)).toBe("old");
   });
-  it("a workflow missing: pending while the commit is young, failed once it is old", async () => {
+  it("a workflow missing: pending while the job first saw the target recently, failed once that is old (never the commit's own date)", async () => {
     const body = runsBody(NEW, { "secret-scan.yml": { status: "absent", conclusion: null } });
-    const young = world({ commitAgeMs: 60_000 }, () => Promise.resolve(okJson(body)));
-    expect((await runSelfUpdate(young.deps)).result).toBe("ci_pending");
-    sb.cleanup();
-    const old = world({}, () => Promise.resolve(okJson(body)));
-    expect((await runSelfUpdate(old.deps)).result).toBe("ci_failed");
-    expect(old.notes).toHaveLength(1);
+    const w = world({}, () => Promise.resolve(okJson(body)));
+    // first sight: recorded now, so pending — whatever date the commit carries (no `git show` asked)
+    expect((await runSelfUpdate(w.deps)).result).toBe("ci_pending");
+    expect(gitSubs(w).some((x) => x.startsWith("show"))).toBe(false);
+    const st = readJobState(w.cacheDir);
+    expect(st["selfupdate.seen"]).toBe(sha7(NEW));
+    expect(st["selfupdate.seen_at"]).toBe(Date.parse(NOW));
+    // the same target, first seen longer ago than the grace → failed, notified once
+    updateJobState(w.cacheDir, { "selfupdate.seen_at": Date.parse(NOW) - CI_MISSING_GRACE_MS - 1 });
+    expect((await runSelfUpdate(w.deps)).result).toBe("ci_failed");
+    expect(w.notes).toHaveLength(1);
+    // a new target restarts the clock; a recorded time in the future is not trusted
+    updateJobState(w.cacheDir, { "selfupdate.seen": "ccccccc", "selfupdate.seen_at": 1 });
+    expect((await runSelfUpdate(w.deps)).result).toBe("ci_pending");
+    updateJobState(w.cacheDir, {
+      "selfupdate.seen_at": Date.parse(NOW) + 10 * CI_MISSING_GRACE_MS,
+    });
+    expect((await runSelfUpdate(w.deps)).result).toBe("ci_pending");
+    expect(readJobState(w.cacheDir)["selfupdate.seen_at"]).toBe(Date.parse(NOW));
   });
-  it("runs of another branch, event, repository, workflow or sha never count", async () => {
+  it("runs of another branch, event, repository, head repository, workflow path or sha never count; nor a run with no number or head repository", async () => {
     sb = sandbox();
-    const base = runsBody(NEW) as { total_count: number; workflow_runs: object[] };
+    const base = runsBody(NEW) as {
+      total_count: number;
+      workflow_runs: Record<string, unknown>[];
+    };
     for (const patch of [
-      { head_branch: "build/x" },
-      { event: "pull_request" },
-      { head_sha: OTHER },
-      { repository: { full_name: "evil/espn-fantasy-football-mcp" } },
-      { path: ".github/workflows/evil.yml" },
+      (r: Record<string, unknown>) => ({ ...r, head_branch: "build/x" }),
+      (r: Record<string, unknown>) => ({ ...r, event: "pull_request" }),
+      (r: Record<string, unknown>) => ({ ...r, head_sha: OTHER }),
+      (r: Record<string, unknown>) => ({
+        ...r,
+        repository: { full_name: "evil/espn-fantasy-football-mcp" },
+      }),
+      (r: Record<string, unknown>) => ({
+        ...r,
+        head_repository: { full_name: "evil/espn-fantasy-football-mcp" },
+      }),
+      (r: Record<string, unknown>) => ({ ...r, head_repository: null }),
+      (r: Record<string, unknown>) => {
+        const { head_repository: _h, ...x } = r;
+        return x;
+      },
+      (r: Record<string, unknown>) => {
+        const { run_number: _n, ...x } = r;
+        return x;
+      },
+      (r: Record<string, unknown>) => ({ ...r, run_number: "7" }),
+      (r: Record<string, unknown>) => ({ ...r, path: ".github/workflows/evil.yml" }),
+      (r: Record<string, unknown>) => ({ ...r, path: `${String(r.path)}@refs/heads/main` }),
+      (r: Record<string, unknown>) => ({ ...r, path: `x/${String(r.path)}` }),
     ]) {
-      const body = { ...base, workflow_runs: base.workflow_runs.map((r) => ({ ...r, ...patch })) };
+      const body = { ...base, workflow_runs: base.workflow_runs.map(patch) };
       const v = await checkCi(() => Promise.resolve(okJson(body)), NEW, 200);
-      expect(v.state, JSON.stringify(patch)).toBe("missing");
+      expect(v.state, patch.toString()).toBe("missing");
     }
   });
-  it("a failure beside a success of the same workflow counts as green (a re-run passed)", () => {
+  it("only the newest run of each workflow counts: an older success never hides a newer failure", () => {
     sb = sandbox();
-    const ok = (p: string, conclusion: string) => ({
+    const run = (p: string, n: number, status: string, conclusion: string | null): WorkflowRun => ({
       path: p,
       head_sha: NEW,
       head_branch: "main",
       event: "push",
-      status: "completed",
+      status,
       conclusion,
       repo: CANONICAL_REPO,
+      head_repo: CANONICAL_REPO,
+      run_number: n,
     });
-    const runs = [
-      ...REQUIRED_WORKFLOWS.map((p) => ok(p, "success")),
-      ok(REQUIRED_WORKFLOWS[0] ?? "", "failure"),
-    ];
-    expect(ciVerdictOf(runs, NEW).state).toBe("green");
+    const [ci = "", docs = "", secrets = ""] = REQUIRED_WORKFLOWS;
+    const rest = [run(docs, 5, "completed", "success"), run(secrets, 5, "completed", "success")];
+    // older success, newer failure → failed
+    const failed = ciVerdictOf(
+      [run(ci, 9, "completed", "failure"), run(ci, 8, "completed", "success"), ...rest],
+      NEW,
+    );
+    expect(failed.state).toBe("failed");
+    expect(failed.detail).toBe("ci.yml:failure");
+    // older failure, newer success → green, whatever the order GitHub lists them in
     expect(
-      ciVerdictOf([ok(`${REQUIRED_WORKFLOWS[0] ?? ""}@refs/heads/main`, "cancelled")], NEW).detail,
-    ).toContain("ci.yml:cancelled");
+      ciVerdictOf(
+        [run(ci, 8, "completed", "failure"), run(ci, 9, "completed", "success"), ...rest],
+        NEW,
+      ).state,
+    ).toBe("green");
+    expect(
+      ciVerdictOf(
+        [run(ci, 9, "completed", "success"), run(ci, 8, "completed", "failure"), ...rest],
+        NEW,
+      ).state,
+    ).toBe("green");
+    // newer run in progress over an older success → pending
+    expect(
+      ciVerdictOf(
+        [run(ci, 8, "completed", "success"), run(ci, 9, "in_progress", null), ...rest],
+        NEW,
+      ).state,
+    ).toBe("pending");
+    // a run cancelled by a newer push of the same sha counts as that conclusion
+    expect(ciVerdictOf([run(ci, 3, "completed", "cancelled"), ...rest], NEW).detail).toBe(
+      "ci.yml:cancelled",
+    );
   });
   it("GitHub unusable (403 rate limit, 429, 500, redirect, malformed, wrong shape, oversized, timeout, network) → ci_unavailable, quiet", async () => {
     const cases: [string, FetchLike][] = [
@@ -1096,7 +1193,8 @@ describe("the child processes", () => {
       expect(path.isAbsolute(c.cwd)).toBe(true);
     }
     expect(npmCliFor("/opt/node/bin/node")).toBe("/opt/node/lib/node_modules/npm/bin/npm-cli.js");
-    // every git call: no hooks, no fsmonitor, no credential helper, an askpass that says nothing
+    // every git call: no hooks, no fsmonitor, no credential helper, an askpass that says nothing,
+    // no submodule recursion
     for (const c of w.calls.filter((x) => x.file === GIT))
       expect(c.args.slice(0, PREFIX_LEN)).toEqual([
         "-C",
@@ -1109,76 +1207,109 @@ describe("the child processes", () => {
         "credential.helper=",
         "-c",
         "core.askPass=true",
+        "-c",
+        "submodule.recurse=false",
+        "-c",
+        "fetch.recurseSubmodules=false",
       ]);
   });
-  it("only the fetch from an ssh origin may use the ssh agent", async () => {
-    const https = world();
-    await runSelfUpdate(https.deps);
-    expect(https.calls.filter((c) => c.sshAgent)).toEqual([]);
-    sb.cleanup();
-    const ssh = world({ origin: `git@github.com:${CANONICAL_REPO}.git` });
-    await runSelfUpdate(ssh.deps);
-    const agent = ssh.calls.filter((c) => c.sshAgent);
-    expect(agent).toHaveLength(1);
-    expect(agent[0]?.file).toBe(GIT);
-    expect(agent[0]?.args.slice(PREFIX_LEN)[0]).toBe("fetch");
-    expect(isSshOrigin(`ssh://git@github.com/${CANONICAL_REPO}`)).toBe(true);
-    expect(isSshOrigin(REPO_URL)).toBe(false);
-    expect(isSshOrigin("git@evil.example:x/y")).toBe(false);
+  it("only the fetch and its URL check get the network environment, and the fetch is the same anonymous https request whatever origin's form", async () => {
+    for (const origin of [
+      ORIGIN,
+      `git@github.com:${CANONICAL_REPO}.git`,
+      `ssh://git@github.com/${CANONICAL_REPO}`,
+    ]) {
+      const w = world({ origin });
+      await runSelfUpdate(w.deps);
+      const net = w.calls.filter((c) => c.net);
+      expect(net.map((c) => c.file)).toEqual([GIT, GIT]);
+      expect(net.map((c) => c.args.slice(PREFIX_LEN).join(" "))).toEqual([
+        `ls-remote --get-url ${FETCH_URL}`,
+        `${FETCH_CONFIG_ARGS.join(" ")} fetch --quiet --no-tags ${FETCH_URL} +refs/heads/main:refs/remotes/origin/main`,
+      ]);
+      // no other call — git on the clone, npm, node, the smoke — gets it
+      expect(w.calls.filter((c) => !c.net).some((c) => c.args.includes(FETCH_URL))).toBe(false);
+      // the fetch never names the remote `origin` (its URL, credentials and ssh form are not used)
+      expect(w.calls.some((c) => c.args.includes("fetch") && c.args.includes("origin"))).toBe(
+        false,
+      );
+      sb.cleanup();
+    }
+    sb = sandbox();
   });
-  it("no argv carries a token, a cookie or a credential", async () => {
+  it("no argv carries a token, a cookie or a credential (the fetch's own settings only clear them)", async () => {
     const w = world({ lockChanged: true, fail: ["apply-smoke"] });
     await runSelfUpdate(w.deps);
-    const all = w.calls.flatMap((c) => c.args).join("\n");
+    // the only cookie or header words in any argv are the fetch's clearing settings, empty-valued
+    expect(FETCH_CONFIG_ARGS.filter((a) => a !== "-c")).toEqual([
+      "http.extraHeader=",
+      "http.cookieFile=",
+      "http.sslVerify=true",
+    ]);
+    const all = w.calls
+      .flatMap((c) => c.args)
+      .filter((a) => !FETCH_CONFIG_ARGS.includes(a))
+      .join("\n");
     expect(all).not.toMatch(
-      /espn_s2|swid|cookie|token|password|ghp_|github_pat_|bearer|authorization/i,
+      /espn_s2|swid|cookie|token|password|ghp_|github_pat_|bearer|authorization|extraheader/i,
     );
   });
-  it("childEnvs: built, not inherited; git keeps HOME but no agent; tools get a scratch HOME and no agent", () => {
+  it("childEnvs: built, not inherited; local git keeps HOME; the fetch gets a scratch HOME and no global or system config; tools a scratch HOME; no agent anywhere", () => {
     sb = sandbox();
-    const e = childEnvs("/opt/node/bin/node", "/h/x", "/h/x/.cache/su/home", {
+    const e = childEnvs("/opt/node/bin/node", "/h/x", "/h/x/.cache/su/scratch", {
       ESPN_S2: "secret",
       SWID: "{x}",
       GITHUB_TOKEN: "ghp_x",
       EFF_CONFIG_DIR: "/c",
       TMPDIR: "/tmp/t/",
       SSH_AUTH_SOCK: "/tmp/agent.sock",
+      HTTPS_PROXY: "http://proxy.example:3128",
+      GIT_CONFIG_GLOBAL: "/h/x/.gitconfig-evil",
       PATH: "/evil/bin",
     });
-    expect(e.sshAuthSock).toBe("/tmp/agent.sock");
-    for (const env of [e.git, e.tools]) {
+    expect(Object.keys(e).sort()).toEqual(["git", "gitNet", "tools"]);
+    for (const env of [e.git, e.gitNet, e.tools]) {
       expect(env.PATH).not.toContain("/evil");
       expect(env.TMPDIR).toBe("/tmp/t/");
       expect(
-        Object.keys(env).some((k) => /^(EFF_|ESPN_|SWID|GITHUB_TOKEN|SSH_AUTH_SOCK)/.test(k)),
+        Object.keys(env).some((k) =>
+          /^(EFF_|ESPN_|SWID|GITHUB_TOKEN|SSH_AUTH_SOCK|HTTPS?_PROXY)/i.test(k),
+        ),
       ).toBe(false);
     }
     expect(e.git.HOME).toBe("/h/x");
-    expect(e.git.GIT_TERMINAL_PROMPT).toBe("0");
-    expect(e.git.GIT_CONFIG_NOSYSTEM).toBe("1");
-    expect(e.git.GIT_ASKPASS).toBe("/usr/bin/true");
-    expect(e.tools.HOME).toBe("/h/x/.cache/su/home");
+    expect(e.git.GIT_CONFIG_GLOBAL).toBeUndefined();
+    for (const g of [e.git, e.gitNet]) {
+      expect(g.GIT_TERMINAL_PROMPT).toBe("0");
+      expect(g.GIT_CONFIG_NOSYSTEM).toBe("1");
+      expect(g.GIT_ASKPASS).toBe("/usr/bin/true");
+    }
+    expect(e.gitNet.HOME).toBe("/h/x/.cache/su/scratch");
+    expect(e.gitNet.XDG_CONFIG_HOME).toBe("/h/x/.cache/su/scratch/.config");
+    expect(e.gitNet.GIT_CONFIG_GLOBAL).toBe("/dev/null");
+    expect(e.tools.HOME).toBe("/h/x/.cache/su/scratch");
     expect(e.tools.PATH?.split(":")[0]).toBe("/opt/node/bin");
     expect(e.tools.npm_config_cache).toBe("/h/x/.npm");
     expect(e.tools.npm_config_ignore_scripts).toBe("true");
-    const bare = childEnvs("/n/bin/node", "/h", "/s", {
-      TMPDIR: "relative",
-      SSH_AUTH_SOCK: "/a b",
-    });
+    const bare = childEnvs("/n/bin/node", "/h", "/s", { TMPDIR: "relative" });
     expect(bare.tools.TMPDIR).toBeUndefined();
-    expect(bare.sshAuthSock).toBeNull();
+    // the choice per child: git's network env only when asked, tools' for anything else
+    expect(envFor(e, GIT, false)).toEqual(e.git);
+    expect(envFor(e, GIT, true)).toEqual(e.gitNet);
+    expect(envFor(e, "/opt/node/bin/node", true)).toEqual(e.tools);
+    expect(envFor(e, "/usr/bin/git2", true)).toEqual(e.tools);
   });
-  it("makeRun gives a non-git child the tools env only (no agent, even when asked) and reports codes and kills", async () => {
+  it("makeRun gives a non-git child the tools env only (even when the network env is asked) and reports codes and kills", async () => {
     sb = sandbox();
     const run = makeRun({
       git: { PATH: "/usr/bin:/bin", WHO: "git" },
+      gitNet: { PATH: "/usr/bin:/bin", WHO: "gitNet" },
       tools: { PATH: "/usr/bin:/bin", WHO: "tools" },
-      sshAuthSock: "/tmp/agent.sock",
     });
     const ok = await run(
       process.execPath,
       ["-e", "process.stdout.write(String(process.env.WHO)+':'+String(process.env.SSH_AUTH_SOCK))"],
-      { cwd: sb.dir, timeoutMs: 10_000, sshAgent: true },
+      { cwd: sb.dir, timeoutMs: 10_000, net: true },
     );
     expect(ok).toEqual({ code: 0, stdout: "tools:undefined", stderr: "" });
     const bad = await run(process.execPath, ["-e", "process.exit(3)"], {
@@ -1337,5 +1468,141 @@ describe("review items: untracked build inputs, a finish that cannot record", ()
     });
     const failingOut = (): Promise<void> => Promise.reject(new Error("EPIPE"));
     expect((await runSelfUpdate({ ...w.deps, out: failingOut })).result).toBe("not_git");
+  });
+});
+
+describe("trust review items (2026-12-15)", () => {
+  it("certificate verification off (NODE_TLS_REJECT_UNAUTHORIZED=0) → refused before any git, GitHub or npm call", async () => {
+    const w = world();
+    expect(await runSelfUpdate({ ...w.deps, tlsUnverified: true })).toEqual({
+      result: "tls_unverified",
+      code: 0,
+    });
+    expect(w.calls).toEqual([]);
+    expect(w.fetchUrls).toEqual([]);
+    expect(w.out.join("\n")).toContain("NODE_TLS_REJECT_UNAUTHORIZED=0");
+    expect(result(w)).toBe("tls_unverified");
+    expect(selfUpdateDoctorLine(readJobState(w.cacheDir))?.status).toBe("warn");
+  });
+  it('`eff self-update` reads the TLS switch from its environment ("0" exactly, as Node does)', async () => {
+    sb = sandbox({ create: true });
+    const calls: string[] = [];
+    const run: Run = (file, args) => {
+      calls.push([file, ...args].join(" "));
+      return Promise.resolve({ code: 128, stdout: "", stderr: "" });
+    };
+    const off = makeIo(sb, { env: { NODE_TLS_REJECT_UNAUTHORIZED: "0" } });
+    expect(await main(["self-update"], off, { selfUpdateRun: run })).toBe(0);
+    expect(stateToken(readJobState(sb.cacheDir), "selfupdate.result")).toBe("tls_unverified");
+    expect(calls).toEqual([]);
+    const on = makeIo(sb, {
+      env: { NODE_TLS_REJECT_UNAUTHORIZED: "false" },
+      packageRoot: path.join(sb.dir, "not-a-repo"),
+    });
+    expect(await main(["self-update"], on, { selfUpdateRun: run })).toBe(0);
+    expect(stateToken(readJobState(sb.cacheDir), "selfupdate.result")).toBe("not_git");
+  });
+  it("the scratch HOME is emptied at the start of every run (nothing a build left there reaches the next)", async () => {
+    const w = world({ target: OLD });
+    const scratch = scratchHomeOf(w.cacheDir);
+    mkdirSync(scratch, { recursive: true });
+    writeFileSync(path.join(scratch, ".npmrc"), "node-options=--require=/tmp/x.js\n");
+    mkdirSync(path.join(scratch, ".config", "git"), { recursive: true });
+    writeFileSync(path.join(scratch, ".config", "git", "config"), "[http]\nextraHeader = x\n");
+    expect((await runSelfUpdate(w.deps)).result).toBe("up_to_date");
+    expect(readdirSync(scratch)).toEqual([]);
+    expect(statSync(scratch).mode & 0o777).toBe(0o700);
+  });
+  it("a run that cannot empty the scratch HOME stops with error before any call, lock released", async () => {
+    const w = world();
+    const scratch = scratchHomeOf(w.cacheDir);
+    mkdirSync(path.join(scratch, "sub"), { recursive: true });
+    chmodSync(scratch, 0o500);
+    try {
+      expect((await runSelfUpdate(w.deps)).result).toBe("error");
+    } finally {
+      chmodSync(scratch, 0o700);
+    }
+    expect(w.calls).toEqual([]);
+    expect(existsSync(path.join(workDirOf(w.cacheDir), "lock"))).toBe(false);
+  });
+  it("node_modules is swapped when any install input changed (the lockfiles, package.json, .npmrc), with no external diff or textconv", async () => {
+    const w = world();
+    await runSelfUpdate(w.deps);
+    expect(INSTALL_INPUTS).toEqual([
+      "package-lock.json",
+      "npm-shrinkwrap.json",
+      "package.json",
+      ".npmrc",
+    ]);
+    expect(gitSubs(w)).toContain(
+      `diff --quiet --no-ext-diff --no-textconv ${OLD} ${NEW} -- ${INSTALL_INPUTS.join(" ")}`,
+    );
+    // unchanged inputs: the live node_modules stays; changed: the staged one is swapped in
+    expect(nmText(w)).toBe("old");
+    sb.cleanup();
+    const c = world({ lockChanged: true });
+    expect((await runSelfUpdate(c.deps)).result).toBe("updated");
+    expect(nmText(c)).toBe("new");
+  });
+  it("shellPath and the printed fix: ~ under home left unquoted, anything else quoted as one word", () => {
+    sb = sandbox();
+    expect(shellPath("/h/x/src/espn-fantasy-football-mcp", "/h/x")).toBe(
+      "~/src/espn-fantasy-football-mcp",
+    );
+    expect(shellPath("/h/x", "/h/x")).toBe("~");
+    expect(shellPath("/h/x/my src/it's", "/h/x")).toBe("~/'my src/it'\\''s'");
+    expect(shellPath("/opt/eff clone", "/h/x")).toBe("'/opt/eff clone'");
+    expect(shellPath("/opt/x;echo pwned $(id)", "/h/x")).toBe("'/opt/x;echo pwned $(id)'");
+    expect(shellPath("/h/xy/src", "/h/x")).toBe("/h/xy/src");
+    expect(manualFix("/h/x/my src", "/h/x", OLD)).toBe(
+      `cd ~/'my src' && git reset --keep ${sha7(OLD)} && npm ci --ignore-scripts && npm run build`,
+    );
+  });
+  it("a stall — retry outcomes for STALL_MS — is said every run, notified once, and turns doctor #11 to warn; any other outcome clears it", async () => {
+    const unavailable: FetchLike = () => Promise.resolve(new Response("", { status: 503 }));
+    const w = world({}, unavailable);
+    const at = Date.parse(NOW);
+    expect((await runSelfUpdate(w.deps)).result).toBe("ci_unavailable");
+    expect(readJobState(w.cacheDir)["selfupdate.stalled_since"]).toBe(at);
+    expect(w.notes).toEqual([]);
+    expect(selfUpdateDoctorLine(readJobState(w.cacheDir))?.status).toBe("ok");
+    // the streak began longer ago than STALL_MS: said, notified once, doctor warns
+    updateJobState(w.cacheDir, { "selfupdate.stalled_since": at - STALL_MS });
+    expect((await runSelfUpdate(w.deps)).result).toBe("ci_unavailable");
+    expect((await runSelfUpdate(w.deps)).result).toBe("ci_unavailable");
+    expect(w.notes).toHaveLength(1);
+    expect(w.notes[0]?.text).toContain("has not updated for 3 days (last: ci_unavailable)");
+    expect(w.out.filter((l) => l.includes("has not followed main for 3 days"))).toHaveLength(2);
+    expect(readJobState(w.cacheDir)["selfupdate.stalled_since"]).toBe(at - STALL_MS);
+    const line = selfUpdateDoctorLine(readJobState(w.cacheDir));
+    expect(line?.status).toBe("warn");
+    expect(line?.line).toContain("no update for 3 days");
+    // a lock held all along is a stall too
+    updateJobState(w.cacheDir, { "selfupdate.result": "locked" });
+    expect(selfUpdateDoctorLine(readJobState(w.cacheDir))?.status).toBe("warn");
+    // any other outcome ends the streak
+    sb.cleanup();
+    const v = world({ target: OLD });
+    updateJobState(v.cacheDir, { "selfupdate.stalled_since": at - STALL_MS });
+    expect((await runSelfUpdate(v.deps)).result).toBe("up_to_date");
+    expect(readJobState(v.cacheDir)["selfupdate.stalled_since"]).toBeUndefined();
+  });
+  it("a fetch that keeps failing and a lock held for STALL_MS notify once too", async () => {
+    const w = world({ fetchCode: 128 });
+    updateJobState(w.cacheDir, { "selfupdate.stalled_since": Date.parse(NOW) - STALL_MS - 1 });
+    expect((await runSelfUpdate(w.deps)).result).toBe("fetch_failed");
+    expect(w.notes.map((n) => n.text)).toEqual([
+      expect.stringContaining("has not updated for 3 days (last: fetch_failed)"),
+    ]);
+    sb.cleanup();
+    const l = world();
+    mkdirSync(workDirOf(l.cacheDir), { recursive: true });
+    writeFileSync(path.join(workDirOf(l.cacheDir), "lock"), "1\n");
+    updateJobState(l.cacheDir, { "selfupdate.stalled_since": Date.parse(NOW) - STALL_MS });
+    expect((await runSelfUpdate({ ...l.deps, isAlive: () => true })).result).toBe("locked");
+    expect(l.notes.map((n) => n.text)).toEqual([
+      expect.stringContaining("has not updated for 3 days (last: locked)"),
+    ]);
   });
 });

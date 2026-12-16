@@ -5,7 +5,7 @@
 // only the process entry around `main`. Ported from sibling @5daa625, adapted (the ESPN commands).
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { resolveAbsolute } from "../config/paths.js";
-import { ConfigError } from "../config/schema.js";
+import { ConfigError, tlsVerificationDisabled } from "../config/schema.js";
 import { CHECK_IDS } from "../domain/league/types.js";
 import { VERSION } from "../version.js";
 import { checkAuth, credentialCheck } from "./credential-check.js";
@@ -620,6 +620,7 @@ export async function main(
               })
             : null,
           out: (l) => writeLine(io.stdout, l),
+          tlsUnverified: tlsVerificationDisabled(io.env),
         });
         return out.code;
       }
