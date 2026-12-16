@@ -19,6 +19,7 @@ import {
   openSync,
   readdirSync,
   readSync,
+  realpathSync,
   statfsSync,
   statSync,
 } from "node:fs";
@@ -2293,8 +2294,14 @@ export async function checkLaunchd(
     );
   // the opt-in self-update job: its last result, and what its work dir holds (a HOLD file fails the
   // row whatever the last result says; a hand-typed run counts as much as the job's own)
-  const selfUpdate = selfUpdateDoctorLine(state);
-  const selfUpdateFiles = selfUpdateFileLines(config.cacheDir, io.clock.nowMs());
+  let rootReal: string | undefined;
+  try {
+    rootReal = realpathSync(io.packageRoot);
+  } catch {
+    rootReal = undefined;
+  }
+  const selfUpdateFiles = selfUpdateFileLines(config.cacheDir, io.clock.nowMs(), rootReal);
+  const selfUpdate = selfUpdateDoctorLine(state, selfUpdateFiles.hold);
   const selfUpdateStatus: RowStatus =
     selfUpdate?.status === "fail" || selfUpdateFiles.status === "fail"
       ? "fail"
@@ -2307,6 +2314,10 @@ export async function checkLaunchd(
   ];
   const selfUpdateHeld = selfUpdateStatus === "fail";
   const heldSummary = "self-update is held: the runtime clone needs a manual fix";
+  // a warning that is self-update's alone (every job installed, loaded and green) names it
+  const selfUpdateSummary = "self-update needs a look: see its lines below";
+  const selfUpdateFix =
+    "the self-update lines below say what it found; `node dist/cli.js self-update` in the runtime clone says it again";
   const heldFix =
     "do what ~/.cache/espn-fantasy-football-mcp/self-update/HOLD (or $EFF_CACHE_DIR/self-update/HOLD) says, then delete that file";
   if (installed.length === 0)
@@ -2319,13 +2330,17 @@ export async function checkLaunchd(
   let status: RowStatus = "ok";
   let failing = 0;
   let outdated = 0;
+  let notLoaded = 0;
   const records = new Map(
     jobRunRecords(readJobState(config.cacheDir), JOB_NAMES).map((r) => [r.job, r] as const),
   );
   for (const { job, file } of installed) {
     const r = await io.exec(LAUNCHCTL, launchctl.print(io.uid, labelOf(job)));
     const loaded = r.code === 0;
-    if (!loaded) status = "warn";
+    if (!loaded) {
+      status = "warn";
+      notLoaded++;
+    }
     const spec = buildableJobs().find((j) => j.name === job);
     // a plist an older build wrote runs that build's arguments (e.g. the projections snapshot
     // before it carried --notify, the launchd mark its requests are charged by)
@@ -2380,14 +2395,18 @@ export async function checkLaunchd(
           ? `${String(failing)} job(s) failed on their last run${missing.length > 0 ? "; some jobs are missing or not loaded" : ""}`
           : outdated > 0
             ? `${String(outdated)} job(s) installed by an older build`
-            : "some jobs are missing or not loaded",
+            : missing.length > 0 || notLoaded > 0
+              ? "some jobs are missing or not loaded"
+              : selfUpdateSummary,
     status === "ok"
       ? null
       : selfUpdateHeld
         ? heldFix
         : failing > 0
           ? "see each job's last error below and its log under ~/Library/Logs/espn-fantasy-football-mcp/; `eff status` lists the runs"
-          : "`eff install-launchd` (re-running is safe)",
+          : outdated > 0 || missing.length > 0 || notLoaded > 0
+            ? "`eff install-launchd` (re-running is safe)"
+            : selfUpdateFix,
     details,
   );
 }

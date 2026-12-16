@@ -14,21 +14,27 @@
 // One run, in order — every external effect goes through the injected `Run` (git, npm, node), fetch
 // and clock, so tests never run real git, npm or network:
 //   1. The work dir <cache>/self-update must be a private directory of the owner's and the lock must
-//      be takable (else exit 1, error). Refuse (exit 0, recorded, no notification) unless the
-//      package root is the top of a git work tree on branch `main` whose `origin` (as git resolves
-//      it, insteadOf included) is the canonical repository over https or ssh, the canonical https
-//      URL the fetch uses is not rewritten by an insteadOf rule, certificate verification is on (no
-//      NODE_TLS_REJECT_UNAUTHORIZED=0), and no live run holds the lock (a lock older than
-//      LOCK_STALE_MS is broken whoever holds it). A HOLD file holds every run (exit 1) until the
-//      owner fixes the clone as it says and deletes it.
-//      An interrupted apply (its APPLYING marker is still there, bound to this checkout by the hash
-//      of its real path) is finished first: kept when it had completed its renames and passes the
-//      smoke now (the new build may have been live for hours, and may have migrated the store);
-//      held when it had completed but fails; otherwise rolled back as in 7.
+//      be takable (else exit 1, error). A lock is taken over only when its process is gone, when it
+//      predates the last boot, or when its pid cannot be read and it is older than LOCK_STALE_MS —
+//      never for its age alone (a run a sleeping Mac suspended is alive). Refuse (exit 0, recorded,
+//      no notification) unless the package root is the top of a git work tree on branch `main`
+//      whose `origin` (as git resolves it, insteadOf included) is the canonical repository over
+//      https or ssh. A HOLD file holds every run (exit 1) until the owner fixes the clone as it says
+//      and deletes it. An interrupted apply (its APPLYING marker is still there, bound to this
+//      checkout by the hash of its real path; another checkout's is refused and left for it) is
+//      finished next: with HEAD unmoved, a tree whose status differs from the one taken just before
+//      the merge, or git's index lock, is a fast-forward that stopped part-way (held); an apply that
+//      had completed its renames is kept when it passes the smoke now (the new build may have been
+//      live for hours, and may have migrated the store) and held when it fails; otherwise it is
+//      rolled back as in 7. Then the run refuses when certificate verification is off
+//      (NODE_TLS_REJECT_UNAUTHORIZED=0), when the clone's own configuration sends the canonical
+//      https URL the fetch uses elsewhere, or when npm is not beside the running node.
 //   2. `git fetch` main from https://github.com/<repo>.git — whatever origin's form — with a scratch
-//      HOME and no global or system git configuration, so no credential of the owner's (~/.netrc, a
-//      global http.extraHeader or cookie file, a credential helper, an ssh key or agent) goes with
-//      it; HEAD == origin/main → up to date, once the swapped-in dist's build stamp agrees with HEAD
+//      HOME, no global or system git configuration and the clone's own extra-header, cookie-file
+//      and certificate settings overridden for that URL, so no credential of the owner's (~/.netrc,
+//      an http.extraHeader or cookie file, a credential helper, an ssh key or agent) goes with it (a
+//      proxy or CA file the clone's own configuration sets for github.com still applies); HEAD ==
+//      origin/main → up to date, once the swapped-in dist's build stamp agrees with HEAD
 //      (a stale stamp holds the job). 3. Fast-forward only: a diverged clone is notified once per
 //      target and left alone. Uncommitted or untracked files in the build inputs (src/, the package
 //      and npm files, tsconfig) are refused the same way: the staged build lacks them; a locked git
@@ -39,8 +45,9 @@
 //      ci.yml's `process (macOS)` — counts as GitHub counts it). Pending, or a GitHub answer that is
 //      not usable (rate limit, 5xx, timeout, malformed or oversized JSON) → try again next run.
 //      Failed, or missing once the job first saw the target more than CI_MISSING_GRACE_MS ago →
-//      notified once. A run of updates that stays pending, unavailable, unfetched, index-locked or
-//      locked for STALL_MS is notified once and turns doctor's row #11 to a warning.
+//      notified once. A run of updates that stays pending, unavailable, unfetched, index-locked,
+//      locked or blocked by another checkout's marker for STALL_MS is said every run, notified once
+//      per streak, and turns doctor's row #11 to a warning.
 //   5. Stage in a detached worktree under <cache>/self-update/: `npm ci --ignore-scripts`, `npm run
 //      build`, smoke (`dist/cli.js version --json`, `help`, and `tests/smoke/run-smoke.mjs` — the
 //      stdio smoke in fixture mode — when the tree has it). Failure → nothing in the clone changed.
@@ -48,15 +55,17 @@
 //   6. Apply, under an O_EXCL APPLYING marker, once HEAD, the build inputs and git's index lock are
 //      checked again (staging took minutes): `git merge --ff-only` (keeps unrelated uncommitted
 //      edits; never reset --hard, never stash) — one that fails with HEAD unmoved is "refused,
-//      nothing changed" only when the tree's status is what it was before, else it stopped part-way
-//      and the job is held; the staged node_modules (only when an install input changed: the
+//      nothing changed" only when the tree's status is what it was before (a quiet retry when git
+//      exited and another process's index lock is there), else it stopped part-way and the job is
+//      held; one that fails with HEAD at a third commit (someone committed) changed nothing of ours;
+//      the staged node_modules (only when an install input changed: the
 //      lockfiles, package.json or .npmrc) and the staged dist, each stamped with the target sha, are
 //      copied next to the live ones and swapped in with two renames — no install runs in the live
 //      clone, so no registry outage can strand it; dist/chat-plugin is carried over; then the smoke.
 //   7. Any apply failure rolls back with no network, and only from a state this job made: HEAD at
-//      the old commit (the trees only) or at the target (the trees renamed back first — a tree this
-//      update added with no predecessor is put aside — then `git reset --keep <old>`); HEAD anywhere
-//      else is the owner's and is not touched. It must end with a dist/cli.js and node_modules that
+//      the old commit (the trees only) or at the target (the trees this apply swapped renamed back
+//      first — a tree it added with no predecessor is put aside — then `git reset --keep <old>`);
+//      HEAD anywhere else is the owner's and is not touched. It must end with a dist/cli.js and node_modules that
 //      pass the smoke; anything else holds the job with the fix for where it stopped. The marker is
 //      dropped only once the HOLD file is written, so a run that cannot write it is retried.
 //   8. Success → one notification and the state `eff doctor` reads (row #11; doctor also reads the
@@ -90,8 +99,14 @@ import {
   writeSync,
   type Stats,
 } from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { ensureSecureDir, readSecureFile, writeSecureFileAtomic } from "../config/paths.js";
+import {
+  ensureSecureDir,
+  PathSecurityError,
+  readSecureFile,
+  writeSecureFileAtomic,
+} from "../config/paths.js";
 import type { Clock } from "../domain/clock.js";
 import { checkUrl, SELF_UPDATE_HOSTS } from "../http/allowlist.js";
 import { DEFAULT_USER_AGENT, REPO_URL, type FetchLike } from "../http/client.js";
@@ -142,8 +157,10 @@ export const CANONICAL_REPO = new URL(REPO_URL).pathname.replace(/^\/+|\/+$/g, "
 export const FETCH_URL = `https://github.com/${CANONICAL_REPO}.git`;
 /**
  * Added to the fetch's git configuration (on top of GIT_CONFIG_ARGS and the isolated environment of
- * `ChildEnvs.gitNet`): no extra header or cookie file from the clone's own configuration, and
- * certificate verification on whatever it says.
+ * `ChildEnvs.gitNet`): no extra header or cookie file, and certificate verification on, both for
+ * any URL and for FETCH_URL itself (a URL-scoped `http.<url>.*` key in the clone's own config is
+ * more specific than a generic one, so only an override at the same URL beats it). What the clone's
+ * own configuration can still set for github.com — a proxy, a CA file — is a stated limit.
  */
 export const FETCH_CONFIG_ARGS: readonly string[] = Object.freeze([
   "-c",
@@ -152,6 +169,12 @@ export const FETCH_CONFIG_ARGS: readonly string[] = Object.freeze([
   "http.cookieFile=",
   "-c",
   "http.sslVerify=true",
+  "-c",
+  `http.${FETCH_URL}.extraHeader=`,
+  "-c",
+  `http.${FETCH_URL}.cookieFile=`,
+  "-c",
+  `http.${FETCH_URL}.sslVerify=true`,
 ]);
 /** The workflows whose push run on main must be green (paths in .github/workflows). */
 export const REQUIRED_WORKFLOWS: readonly string[] = Object.freeze([
@@ -173,6 +196,7 @@ export const STALL_MS = 3 * 24 * 60 * 60 * 1000;
 export const STALL_RESULTS: readonly SelfUpdateResult[] = Object.freeze([
   "locked",
   "git_busy",
+  "other_checkout",
   "ci_pending",
   "ci_unavailable",
   "fetch_failed",
@@ -193,11 +217,14 @@ export const CI_MAX_BYTES = 2 * 1024 * 1024;
 export const CI_MAX_PAGES = 3;
 const CI_PER_PAGE = 100;
 /**
- * A lock older than this is broken whoever its owner seems to be (a run's children are all bounded,
- * so no run lasts an hour; a pid can be reused after a reboot, or be another user's), and one whose
- * owner is dead is broken at once.
+ * A lock whose pid cannot be read is broken once it is older than this (a live run writes its pid
+ * at once). A lock with a pid is broken only when that process is gone or the lock predates the
+ * last boot — never for its age alone: the clock it is measured by runs on while a Mac sleeps, and
+ * a run suspended mid-apply is still alive.
  */
 export const LOCK_STALE_MS = 3 * 60 * 60 * 1000;
+/** A lock written less than this before the boot time `os.uptime` gives is not called pre-boot. */
+const BOOT_SLACK_MS = 5_000;
 /** The longest a child may print (per stream) before it is killed. */
 export const RUN_MAX_BUFFER = 8 * 1024 * 1024;
 /** Child time limits. */
@@ -236,7 +263,8 @@ export const SMOKE_SCRIPT = path.join("tests", "smoke", "run-smoke.mjs");
 export const HOLD_FILE = "HOLD";
 /**
  * The marker an apply in progress keeps in the work dir: head, target, tag, the checkout's hash
- * (sha256 of its real path) and whether node_modules is swapped.
+ * (sha256 of its real path), whether node_modules is swapped, and the sha256 of the tree's status
+ * just before the merge (so a recovery can tell a fast-forward that stopped part-way).
  */
 export const APPLYING_FILE = "APPLYING";
 /** The build stamp written into a swapped-in dist/ and node_modules/: the sha they were built from. */
@@ -330,6 +358,8 @@ export function childEnvs(
     GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
     GIT_CONFIG_NOSYSTEM: "1",
     GCM_INTERACTIVE: "never",
+    // a partial clone's on-demand fetches would go out with the local calls' configuration
+    GIT_NO_LAZY_FETCH: "1",
   };
   return {
     git: { ...quiet, HOME: home, ...tmp },
@@ -548,6 +578,8 @@ export interface WorkflowRun {
   readonly head_repo: string | null;
   /** The run's number in its workflow (newest wins); null when absent (never counts). */
   readonly run_number: number | null;
+  /** The run's id (breaks a tie between two entries with one number); null when absent. */
+  readonly id: number | null;
 }
 
 function asRun(x: unknown): WorkflowRun | null {
@@ -576,7 +608,22 @@ function asRun(x: unknown): WorkflowRun | null {
     head_repo: typeof headRepo === "string" ? headRepo : null,
     run_number:
       typeof r.run_number === "number" && Number.isSafeInteger(r.run_number) ? r.run_number : null,
+    id: typeof r.id === "number" && Number.isSafeInteger(r.id) ? r.id : null,
   };
+}
+
+/**
+ * Whether run `a` is newer than `b`: the higher run number; on a tie (the same run listed twice),
+ * the higher id; on a full tie, the one that is not a success — never the one that hides a failure.
+ */
+function newerRun(a: WorkflowRun, b: WorkflowRun): boolean {
+  const an = a.run_number ?? 0;
+  const bn = b.run_number ?? 0;
+  if (an !== bn) return an > bn;
+  const ai = a.id ?? 0;
+  const bi = b.id ?? 0;
+  if (ai !== bi) return ai > bi;
+  return b.conclusion === "success" && a.conclusion !== "success";
 }
 
 /**
@@ -604,7 +651,7 @@ export function ciVerdictOf(runs: readonly WorkflowRun[], sha: string): CiVerdic
         r.run_number === null
       )
         continue;
-      if (newest === null || r.run_number > (newest.run_number ?? 0)) newest = r;
+      if (newest === null || newerRun(r, newest)) newest = r;
     }
     const name = path.basename(wf);
     if (newest === null) missing.push(`${name}:missing`);
@@ -742,7 +789,11 @@ export function cleanSwapDebris(root: string): void {
     for (const n of names) {
       if (!n.startsWith(`.eff-${name}-`)) continue;
       if (n.startsWith(`.eff-${name}-prev-`) && !hasLive) continue;
-      rmSync(path.join(root, n), { recursive: true, force: true });
+      try {
+        rmSync(path.join(root, n), { recursive: true, force: true });
+      } catch {
+        // one entry that cannot go never turns a run into an error; the next sweep tries again
+      }
     }
   }
 }
@@ -795,18 +846,25 @@ function readPid(file: string): number | null {
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
+/** When this Mac last booted, by the wall clock (`os.uptime` counts from kern.boottime, sleep included). */
+export function bootTimeMs(nowMs: number = Date.now()): number {
+  return nowMs - os.uptime() * 1000;
+}
+
 /**
- * Takes `<work>/lock` (O_EXCL, 0600, our pid). A held lock is broken when its owner is dead, or
- * when it is older than LOCK_STALE_MS whatever its owner seems (a reused pid, another user's, an
- * unreadable file) — by renaming it to a unique name first, then checking the renamed file is still
- * the one judged (a fresh lock another run took in between is linked back). The release removes
- * the file only while it is still ours (same inode, same pid). null when held; an error other than
- * "it exists" (a read-only or full disk, a work dir that is not ours) throws.
+ * Takes `<work>/lock` (O_EXCL, 0600, our pid). A held lock is broken when its owner is dead, when it
+ * predates the last boot (`bootMs`: its pid may since belong to another process), or when its pid
+ * cannot be read and it is older than LOCK_STALE_MS — never for its age alone, since a run a sleeping
+ * Mac suspended is alive. Breaking renames it to a unique name first, then checks the renamed file is
+ * still the one judged (a fresh lock another run took in between is linked back). The release
+ * removes the file only while it is still ours (same inode, same pid). null when held; an error other
+ * than "it exists" (a read-only or full disk, a work dir that is not ours) throws.
  */
 export function acquireLock(
   workDir: string,
   pid: number,
   isAlive: (pid: number) => boolean = pidAlive,
+  bootMs: number = bootTimeMs(),
 ): (() => void) | null {
   const file = path.join(workDir, LOCK_FILE);
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -835,8 +893,10 @@ export function acquireLock(
         continue; // released in between: try again
       }
       const owner = readPid(file);
-      const stale = Date.now() - mtimeMs > LOCK_STALE_MS;
-      const dead = stale || (owner !== null && !isAlive(owner));
+      const dead =
+        // every process that could have written it is gone (a reused pid cannot fool this)
+        mtimeMs < bootMs - BOOT_SLACK_MS ||
+        (owner === null ? Date.now() - mtimeMs > LOCK_STALE_MS : !isAlive(owner));
       if (!dead) return null;
       const aside = `${file}.stale-${randomBytes(6).toString("hex")}`;
       try {
@@ -872,11 +932,18 @@ export interface ApplyMarker {
   readonly root: string;
   /** Whether this apply swaps node_modules (an install input changed). */
   readonly nm: boolean;
+  /** The sha256 of `git status --porcelain=v1 -z --untracked-files=all` just before the merge. */
+  readonly status: string;
 }
 
 /** The sha256 (hex) of a checkout's real path: what binds a marker to its clone, with no path in it. */
 export function rootHashOf(rootReal: string): string {
   return createHash("sha256").update(rootReal, "utf8").digest("hex");
+}
+
+/** The sha256 (hex) of a tree status (what the marker keeps of the status before the merge). */
+export function statusHashOf(status: string): string {
+  return createHash("sha256").update(status, "utf8").digest("hex");
 }
 
 /**
@@ -887,7 +954,7 @@ export function writeApplyMarker(workDir: string, m: ApplyMarker): void {
   const file = path.join(workDir, APPLYING_FILE);
   const fd = openSync(file, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW, 0o600);
   try {
-    writeSync(fd, `${m.head} ${m.target} ${m.tag} ${m.root} ${m.nm ? "1" : "0"}\n`);
+    writeSync(fd, `${m.head} ${m.target} ${m.tag} ${m.root} ${m.nm ? "1" : "0"} ${m.status}\n`);
     fsyncSync(fd);
   } catch (e) {
     closeSync(fd);
@@ -910,7 +977,7 @@ export function readApplyMarker(workDir: string): ApplyMarker | "malformed" | nu
     return "malformed";
   }
   if (text === null) return null;
-  const [head, target, tag, root, nm, ...rest] = text.trim().split(" ");
+  const [head, target, tag, root, nm, status, ...rest] = text.trim().split(" ");
   if (
     rest.length > 0 ||
     head === undefined ||
@@ -921,10 +988,12 @@ export function readApplyMarker(workDir: string): ApplyMarker | "malformed" | nu
     !TAG_RE.test(tag) ||
     root === undefined ||
     !ROOT_HASH_RE.test(root) ||
-    (nm !== "0" && nm !== "1")
+    (nm !== "0" && nm !== "1") ||
+    status === undefined ||
+    !ROOT_HASH_RE.test(status)
   )
     return "malformed";
-  return { head, target, tag, root, nm: nm === "1" };
+  return { head, target, tag, root, nm: nm === "1", status };
 }
 
 // --- one run ----------------------------------------------------------------------------------------
@@ -951,6 +1020,8 @@ export interface SelfUpdateDeps {
   readonly ciTimeoutMs?: number;
   /** Whether a lock owner is alive (tests inject it). */
   readonly isAlive?: (pid: number) => boolean;
+  /** When this Mac last booted, ms (tests inject it; default `bootTimeMs()`). */
+  readonly bootTimeMs?: number;
   /**
    * Whether certificate verification is off in this process (NODE_TLS_REJECT_UNAUTHORIZED=0, which
    * Node's fetch honours): the run refuses, since an impostor could then answer for GitHub's CI
@@ -978,12 +1049,17 @@ function tilde(p: string, home: string): string {
 export function shellPath(p: string, home: string): string {
   const plain = /^[A-Za-z0-9._/+-]+$/;
   const q = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
-  if (p === home) return "~";
-  if (p.startsWith(`${home}${path.sep}`)) {
-    const rest = p.slice(home.length + 1);
-    return `~/${plain.test(rest) ? rest : q(rest)}`;
+  // a relative path would never be printed, but a leading "-" must not read as an option
+  const word = path.isAbsolute(p) ? p : `./${p}`;
+  // `~` only for a real home: an empty or root HOME would turn /opt/x into ~/opt/x
+  if (path.isAbsolute(home) && home !== path.sep && path.isAbsolute(p)) {
+    if (p === home) return "~";
+    if (p.startsWith(`${home}${path.sep}`)) {
+      const rest = p.slice(home.length + 1);
+      return `~/${plain.test(rest) ? rest : q(rest)}`;
+    }
   }
-  return plain.test(p) ? p : q(p);
+  return plain.test(word) ? word : q(word);
 }
 
 /** Which manual fix a hold prints (what the clone needs from where the job stopped). */
@@ -994,17 +1070,22 @@ export type FixKind =
   | "reset_only"
   /** HEAD is where it should be; the trees need a rebuild. */
   | "rebuild"
-  /** The clone moved away from both commits: look first, then rebuild. */
+  /** The clone moved away from both commits: look first (then the note: rebuild). */
   | "inspect_rebuild"
-  /** A fast-forward stopped part-way: restore what it wrote. */
+  /** A fast-forward stopped part-way: list what it changed and added (then the note: restore). */
   | "merge_stopped";
 
-/** The manual fix a held job prints (one line; `old` is the commit to go back to). */
+/**
+ * The manual fix a held job prints: one command line, nothing but commands, so it can be pasted
+ * whole (`old` is the commit to go back to; `target` the one a stopped fast-forward was going to).
+ * What to do with what it shows is `fixNote`'s, on its own line.
+ */
 export function manualFix(
   root: string,
   home: string,
   old: string,
   kind: FixKind = "reset_rebuild",
+  target?: string,
 ): string {
   const cd = `cd ${shellPath(root, home)}`;
   const rebuild = "npm ci --ignore-scripts && npm run build";
@@ -1014,11 +1095,23 @@ export function manualFix(
     case "rebuild":
       return `${cd} && ${rebuild}`;
     case "inspect_rebuild":
-      return `${cd} && git status && git log -3 --oneline — put the clone where you want it on main, then: ${rebuild}`;
+      return `${cd} && git status && git log -3 --oneline`;
     case "merge_stopped":
-      return `${cd} && git status — HEAD is still ${sha7(old)}: restore each file the stopped fast-forward changed (git restore --source=HEAD --staged --worktree -- <file>) and delete the untracked files it added; delete .git/index.lock only if no git process is running`;
+      return `${cd} && git status && git diff --name-only --diff-filter=A HEAD ${sha7(target ?? old)}`;
     default:
       return `${cd} && git reset --keep ${sha7(old)} && ${rebuild}`;
+  }
+}
+
+/** The line that goes with a fix that is only a look (prose, never pasted). */
+export function fixNote(kind: FixKind, old: string): string | null {
+  switch (kind) {
+    case "inspect_rebuild":
+      return "Put the clone where you want it on main, then run: npm ci --ignore-scripts && npm run build";
+    case "merge_stopped":
+      return `HEAD is still ${sha7(old)}. Restore each changed file with: git restore --source=HEAD --staged --worktree -- <file>; delete the files the second command lists (the ones the fast-forward added); delete .git/index.lock only if no git process is running.`;
+    default:
+      return null;
   }
 }
 
@@ -1044,10 +1137,13 @@ export async function runSelfUpdate(d: SelfUpdateDeps): Promise<SelfUpdateOutcom
   try {
     // a private directory of ours: no symlink, no group or other bits, no foreign ACL entry
     ensureSecureDir(work, { create: true, what: "self-update work dir" });
-  } catch {
+  } catch (e) {
+    // never "remove it": it may hold the HOLD file and an interrupted update's marker
+    const reason =
+      e instanceof PathSecurityError && /^[a-z_]{1,32}$/.test(e.reason) ? e.reason : "unreadable";
     await say(
       d,
-      `${PREFIX} refused — ${tilde(work, d.home)} is not a private directory of yours (chmod 700 it, or remove it)`,
+      `${PREFIX} refused — ${tilde(work, d.home)} is not a private directory of yours (${reason}): make it yours and chmod 700 it`,
     );
     return finish(d, "error", EXIT.error, {});
   }
@@ -1061,7 +1157,7 @@ export async function runSelfUpdate(d: SelfUpdateDeps): Promise<SelfUpdateOutcom
   }
   let release: (() => void) | null;
   try {
-    release = acquireLock(work, d.pid, d.isAlive);
+    release = acquireLock(work, d.pid, d.isAlive, d.bootTimeMs ?? bootTimeMs());
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     await say(
@@ -1072,7 +1168,7 @@ export async function runSelfUpdate(d: SelfUpdateDeps): Promise<SelfUpdateOutcom
   }
   if (release === null) {
     await say(d, `${PREFIX} another run holds the lock — nothing to do`);
-    await noteStall(d, "locked", "");
+    await noteStall(d, "locked");
     return finish(d, "locked", EXIT.ok, {});
   }
   try {
@@ -1099,6 +1195,11 @@ async function say(d: SelfUpdateDeps, text: string): Promise<void> {
   }
 }
 
+/** A stall's start: the recorded one unless it is missing or in the future. */
+function stallStart(recorded: number | null, now: number): number {
+  return recorded !== null && recorded <= now ? recorded : now;
+}
+
 /** Records the outcome and returns it. Never throws: a lost record never changes the outcome. */
 function finish(
   d: SelfUpdateDeps,
@@ -1114,9 +1215,10 @@ function finish(
       "selfupdate.at": now,
       "selfupdate.head": shas.head === undefined ? null : sha7(shas.head),
       "selfupdate.target": shas.target === undefined ? null : sha7(shas.target),
-      // when the current run of retry outcomes began (cleared by any other outcome)
+      // when the current run of retry outcomes began (cleared by any other outcome; a recorded
+      // start in the future — a clock set ahead — is not trusted)
       "selfupdate.stalled_since": stalling
-        ? (stateNumber(s, "selfupdate.stalled_since") ?? now)
+        ? stallStart(stateNumber(s, "selfupdate.stalled_since"), now)
         : null,
       ...(result === "updated" ? { "selfupdate.updated_at": now } : {}),
     }));
@@ -1157,24 +1259,22 @@ async function notifyOnce(
  * ended in a retry outcome for STALL_MS or more (the clone has stopped following main and nothing
  * else would say it: those outcomes are quiet). Never throws.
  */
-async function noteStall(
-  d: SelfUpdateDeps,
-  result: SelfUpdateResult,
-  target: string,
-): Promise<void> {
+async function noteStall(d: SelfUpdateDeps, result: SelfUpdateResult): Promise<void> {
   try {
-    const since = stateNumber(readJobState(d.cacheDir), "selfupdate.stalled_since");
+    const st = readJobState(d.cacheDir);
     const now = d.clock.nowMs();
-    if (since === null || now - since < STALL_MS) return;
+    const recorded = stateNumber(st, "selfupdate.stalled_since");
+    if (recorded === null) return;
+    const since = stallStart(recorded, now);
+    if (now - since < STALL_MS) return;
     const days = String(Math.floor((now - since) / 86_400_000));
     await say(d, `${PREFIX} the clone has not followed ${SELF_UPDATE_BRANCH} for ${days} days`);
-    await notifyOnce(
-      d,
-      "stalled",
-      target,
+    // once per streak, whatever mix of retry outcomes it is made of (its own key: the streak's start)
+    if (d.notifier === null || stateNumber(st, "selfupdate.stall_notified") === since) return;
+    await d.notifier.alarm(
       `${PREFIX} the runtime clone has not updated for ${days} days (last: ${result}); see \`eff doctor\``,
-      "alarm",
     );
+    updateJobState(d.cacheDir, { "selfupdate.stall_notified": since });
   } catch {
     // the outcome stands
   }
@@ -1215,14 +1315,7 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
     rmSync(marker, { force: true });
   };
 
-  // 1. the clone itself (and a process that verifies certificates)
-  if (d.tlsUnverified === true) {
-    await say(
-      d,
-      `${PREFIX} refused — NODE_TLS_REJECT_UNAUTHORIZED=0 turns certificate verification off for this process; unset it`,
-    );
-    return finish(d, "tls_unverified", EXIT.ok, {});
-  }
+  // 1. the clone itself
   const inside = await git(["rev-parse", "--is-inside-work-tree"]);
   const top = await git(["rev-parse", "--show-toplevel"]);
   let rootReal: string;
@@ -1251,23 +1344,6 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
     await say(d, `${PREFIX} refused — origin is not the canonical repository (${REPO_URL})`);
     return finish(d, "wrong_origin", EXIT.ok, {});
   }
-  // the fetch names its URL itself; an insteadOf rule in the clone's own configuration (the only
-  // configuration the fetch reads) must not send it anywhere else
-  const fetchUrl = await git(["ls-remote", "--get-url", FETCH_URL], TIMEOUTS.git, true);
-  if (fetchUrl.code !== 0 || line(fetchUrl.stdout) !== FETCH_URL) {
-    await say(
-      d,
-      `${PREFIX} refused — a url.<base>.insteadOf rule in the clone's git configuration rewrites ${FETCH_URL}`,
-    );
-    return finish(d, "wrong_origin", EXIT.ok, {});
-  }
-  const npmCli = npmCliFor(d.execPath);
-  if (!path.isAbsolute(d.execPath) || !existsSync(npmCli)) {
-    await say(d, `${PREFIX} refused — npm was not found next to the running node`);
-    return finish(d, "no_npm", EXIT.ok, {});
-  }
-  const npm = (cwd: string, args: readonly string[], timeoutMs: number): Promise<ExecResult> =>
-    d.run(d.execPath, [npmCli, ...args], { cwd, timeoutMs });
   const smoke = async (dir: string): Promise<boolean> => {
     const entry = path.join(dir, "dist", "cli.js");
     const v = await d.run(d.execPath, [entry, "version", "--json"], {
@@ -1300,16 +1376,20 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
       r.code === 0 && p !== "" ? path.resolve(d.root, p) : path.join(d.root, ".git", "index.lock"),
     );
   };
+  /** The whole tree's status (tracked and untracked, ignored files left out), NUL-separated. */
+  const treeStatus = (): Promise<ExecResult> =>
+    git(["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
   /**
    * Puts the clone back at `m.head` with no network, and only from a state this job made: HEAD at
    * m.head (the merge never ran: the trees only, no git call) or at m.target (the trees first, by
-   * rename, then `reset --keep`). Any other HEAD is someone else's work: nothing is touched. Ends
-   * with a build in place that passes the smoke, or names the step that failed.
+   * rename, then `reset --keep`). Any other HEAD is someone else's work: nothing is touched. Only
+   * the trees this apply swapped are put back (node_modules only when it was). Ends with a build in
+   * place that passes the smoke, or names the step that failed.
    */
   const rollback = async (m: ApplyMarker): Promise<string | null> => {
     const now = await headNow();
     if (now !== m.head && now !== m.target) return "head_moved";
-    for (const name of ["node_modules", "dist"] as const) {
+    for (const name of m.nm ? (["node_modules", "dist"] as const) : (["dist"] as const)) {
       try {
         restoreDir(d.root, name, m.tag, m.target);
       } catch {
@@ -1322,23 +1402,27 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
     return null;
   };
   /** The fix for a rollback that stopped at `at` (the trees go back before git, so a failed reset needs no rebuild). */
-  const rollbackFix = (at: string, m: ApplyMarker): string =>
-    at === "reset"
-      ? manualFix(d.root, d.home, m.head, "reset_only")
-      : at === "no_build" || at === "smoke"
-        ? manualFix(d.root, d.home, m.head, "rebuild")
-        : at === "head_moved"
-          ? manualFix(d.root, d.home, m.head, "inspect_rebuild")
-          : manualFix(d.root, d.home, m.head);
+  const rollbackFix = (at: string, m: ApplyMarker): { fix: string; note: string | null } => {
+    const kind: FixKind =
+      at === "reset"
+        ? "reset_only"
+        : at === "no_build" || at === "smoke"
+          ? "rebuild"
+          : at === "head_moved"
+            ? "inspect_rebuild"
+            : "reset_rebuild";
+    return { fix: manualFix(d.root, d.home, m.head, kind), note: fixNote(kind, m.head) };
+  };
   /**
    * Holds the job: the HOLD file with the fix (written atomically, 0600), a stdout line and one
-   * alarm (never deduplicated). The APPLYING marker is dropped only once the HOLD file is written:
-   * with no HOLD (a full disk), the marker stays and the next run tries the recovery again.
+   * alarm (never deduplicated). The fix is a command line only; `note` says what to do with what it
+   * shows, on its own line. The APPLYING marker is dropped only once the HOLD file is written: with
+   * no HOLD (a full disk), the marker stays and the next run tries the recovery again.
    */
   const holdJob = async (
     result: SelfUpdateResult,
     why: string,
-    fix: string,
+    fix: { fix: string; note: string | null },
     alarm: string,
     shas: { readonly head?: string; readonly target?: string },
   ): Promise<SelfUpdateOutcome> => {
@@ -1350,7 +1434,7 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
     try {
       writeSecureFileAtomic(
         hold,
-        `${why}\nFix, in a terminal:\n  ${fix}\n${store}then delete this file.\n`,
+        `${why}\nFix, in a terminal:\n  ${fix.fix}\n${fix.note === null ? "" : `${fix.note}\n`}${store}then delete this file.\n`,
         "self-update hold file",
       );
       written = true;
@@ -1358,20 +1442,30 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
       written = false;
     }
     if (written) dropMarker();
-    await say(d, `${PREFIX} ${why}. Fix: ${fix}`);
+    await say(d, `${PREFIX} ${why}. Fix: ${fix.fix}${fix.note === null ? "" : ` (${fix.note})`}`);
     if (d.notifier !== null) await d.notifier.alarm(alarm);
     return finish(d, result, EXIT.error, shas);
   };
+  const fixOf = (
+    kind: FixKind,
+    old: string,
+    target?: string,
+  ): { fix: string; note: string | null } => ({
+    fix: manualFix(d.root, d.home, old, kind, target),
+    note: fixNote(kind, old),
+  });
 
   // an interrupted apply is finished — forward when it had completed, else back — before anything
-  // else, and only by the checkout that started it
+  // else (the network, npm and the TLS switch are not needed for it), and only by the checkout
+  // that started it
   const pending = readApplyMarker(work);
   if (pending !== null) {
     if (pending !== "malformed" && pending.root !== rootHashOf(rootReal)) {
       await say(
         d,
-        `${PREFIX} refused — an interrupted update of another checkout is pending in ${tilde(work, d.home)}; run eff self-update from that checkout`,
+        `${PREFIX} refused — an interrupted update of another checkout is pending (${APPLYING_FILE} in ${tilde(work, d.home)}); run eff self-update from that checkout, or delete that file if the checkout is gone`,
       );
+      await noteStall(d, "other_checkout");
       return finish(d, "other_checkout", EXIT.error, {});
     }
     const now = await headNow();
@@ -1379,10 +1473,25 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
       return await holdJob(
         "recovery_held",
         "an interrupted update left an APPLYING marker that cannot be trusted",
-        manualFix(d.root, d.home, now, "inspect_rebuild"),
+        fixOf("inspect_rebuild", now),
         `${PREFIX} an interrupted update needs a manual check of the runtime clone (see \`eff doctor\`)`,
         SHA_RE.test(now) ? { head: now } : {},
       );
+    if (now === pending.head) {
+      // HEAD never moved: a fast-forward killed mid-checkout leaves its files (and git's index
+      // lock) behind with HEAD where it was — the tree's status then differs from the one taken
+      // just before the merge
+      const st = await treeStatus();
+      const lockLeft = await indexLocked();
+      if (st.code !== 0 || lockLeft || statusHashOf(st.stdout) !== pending.status)
+        return await holdJob(
+          "merge_stopped",
+          `an interrupted fast-forward to ${sha7(pending.target)} left the tree changed (HEAD is still ${sha7(pending.head)})${lockLeft ? "; git's index is locked" : ""}`,
+          fixOf("merge_stopped", pending.head, pending.target),
+          `${PREFIX} an interrupted fast-forward left the runtime clone changed; it needs a manual fix (see \`eff doctor\`)`,
+          pending,
+        );
+    }
     const completed =
       now === pending.target &&
       readStamp(path.join(d.root, "dist")) === pending.target &&
@@ -1409,7 +1518,10 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
       return await holdJob(
         "recovery_held",
         `an interrupted update to ${sha7(pending.target)} had completed but fails the smoke now; it was not rolled back`,
-        manualFix(d.root, d.home, pending.head, "rebuild"),
+        {
+          fix: manualFix(d.root, d.home, pending.head, "rebuild"),
+          note: `That rebuilds ${sha7(pending.target)} where it is. To go back instead — only if \`eff doctor\` row 5 shows the store was not migrated by the new build — run: git reset --keep ${sha7(pending.head)} && npm ci --ignore-scripts && npm run build (the previous build is still beside the clone as .eff-dist-prev-${pending.tag}${pending.nm ? ` and .eff-node_modules-prev-${pending.tag}` : ""}).`,
+        },
         `${PREFIX} the update to ${sha7(pending.target)} fails its smoke; the runtime clone needs a manual check (see \`eff doctor\`)`,
         pending,
       );
@@ -1445,6 +1557,31 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
     );
   }
 
+  // a process that verifies certificates (Node's fetch reads GitHub's CI status with it)
+  if (d.tlsUnverified === true) {
+    await say(
+      d,
+      `${PREFIX} refused — NODE_TLS_REJECT_UNAUTHORIZED=0 turns certificate verification off for this process; unset it`,
+    );
+    return finish(d, "tls_unverified", EXIT.ok, {});
+  }
+  // the fetch names its URL itself; an insteadOf rule in the clone's own configuration (the only
+  // configuration the fetch reads) must not send it anywhere else
+  const fetchUrl = await git(["ls-remote", "--get-url", FETCH_URL], TIMEOUTS.git, true);
+  if (fetchUrl.code !== 0 || line(fetchUrl.stdout) !== FETCH_URL) {
+    await say(
+      d,
+      `${PREFIX} refused — the clone's git configuration sends ${FETCH_URL} elsewhere (an insteadOf rule or a remote section for it), or git could not resolve it`,
+    );
+    return finish(d, "wrong_origin", EXIT.ok, {});
+  }
+  const npmCli = npmCliFor(d.execPath);
+  if (!path.isAbsolute(d.execPath) || !existsSync(npmCli)) {
+    await say(d, `${PREFIX} refused — npm was not found next to the running node`);
+    return finish(d, "no_npm", EXIT.ok, {});
+  }
+  const npm = (cwd: string, args: readonly string[], timeoutMs: number): Promise<ExecResult> =>
+    d.run(d.execPath, [npmCli, ...args], { cwd, timeoutMs });
   // 2. fetch: anonymous https, the isolated environment, no header or cookie from the clone's config
   const fetched = await git(
     [
@@ -1465,7 +1602,7 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
       d,
       `${PREFIX} git fetch failed (exit ${String(fetched.code ?? "killed")}) — will retry next run`,
     );
-    await noteStall(d, "fetch_failed", head);
+    await noteStall(d, "fetch_failed");
     return finish(d, "fetch_failed", EXIT.error, { head });
   }
   const targetR = await git([
@@ -1482,7 +1619,7 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
       return await holdJob(
         "dist_mismatch",
         `dist/ was built from another commit than HEAD ${sha7(head)}`,
-        manualFix(d.root, d.home, head, "rebuild"),
+        fixOf("rebuild", head),
         `${PREFIX} dist/ does not match HEAD ${sha7(head)}; in the runtime clone run: npm ci --ignore-scripts && npm run build`,
         shas,
       );
@@ -1536,7 +1673,7 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
       d,
       `${PREFIX} git's index is locked in the clone (another git process, or a .git/index.lock one left behind) — will retry next run`,
     );
-    await noteStall(d, "git_busy", target);
+    await noteStall(d, "git_busy");
     return finish(d, "git_busy", EXIT.ok, shas);
   }
 
@@ -1547,7 +1684,7 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
   if (ciState === "missing" && d.clock.nowMs() - seenAt < CI_MISSING_GRACE_MS) ciState = "pending";
   if (ciState === "pending") {
     await say(d, `${PREFIX} CI for ${sha7(target)} is not finished — will retry next run`);
-    await noteStall(d, "ci_pending", target);
+    await noteStall(d, "ci_pending");
     return finish(d, "ci_pending", EXIT.ok, shas);
   }
   if (ciState === "unavailable") {
@@ -1555,7 +1692,7 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
       d,
       `${PREFIX} GitHub's CI status is unavailable (${ci.detail}) — will retry next run`,
     );
-    await noteStall(d, "ci_unavailable", target);
+    await noteStall(d, "ci_unavailable");
     return finish(d, "ci_unavailable", EXIT.ok, shas);
   }
   if (ciState !== "green") {
@@ -1639,10 +1776,9 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
     }
     if (await indexLocked()) {
       await say(d, `${PREFIX} git's index is locked in the clone — will retry next run`);
+      await noteStall(d, "git_busy");
       return finish(d, "git_busy", EXIT.ok, shas);
     }
-    const treeStatus = (): Promise<ExecResult> =>
-      git(["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
     const before = await treeStatus();
     if (before.code !== 0) return finish(d, "error", EXIT.error, shas);
     const m: ApplyMarker = {
@@ -1651,6 +1787,7 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
       tag,
       root: rootHashOf(rootReal),
       nm: installChanged,
+      status: statusHashOf(before.stdout),
     };
     try {
       writeApplyMarker(work, m);
@@ -1660,33 +1797,56 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
     const merged = await git(["merge", "--ff-only", "--quiet", target]);
     let failedAt: string | null = null;
     if (merged.code !== 0) {
-      if ((await headNow()) === head) {
+      const now = await headNow();
+      if (now === head) {
         const after = await treeStatus();
         const lockLeft = await indexLocked();
-        if (after.code === 0 && after.stdout === before.stdout && !lockLeft) {
+        const unchanged = after.code === 0 && after.stdout === before.stdout;
+        if (unchanged && !lockLeft) {
           dropMarker();
           await say(
             d,
-            `${PREFIX} git refused the fast-forward (local edits conflict with ${sha7(target)}) — nothing changed`,
+            `${PREFIX} git refused the fast-forward to ${sha7(target)} (local edits it would overwrite, or another reason git gave) — nothing changed`,
           );
           await notifyOnce(
             d,
             "merge_refused",
             target,
-            `${PREFIX} local edits conflict with ${sha7(target)}; nothing changed`,
+            `${PREFIX} git refused the fast-forward to ${sha7(target)}; nothing changed`,
             "alarm",
           );
           return finish(d, "merge_refused", EXIT.error, shas);
         }
-        // HEAD did not move but the tree did (or git's index is locked): a fast-forward that
-        // stopped part-way. Its files are the owner's to look at; nothing here guesses.
+        if (unchanged && merged.code !== null) {
+          // git exited (it was not killed), so it released its own index lock: the lock there now
+          // is another process's, and nothing of ours changed — a quiet retry
+          dropMarker();
+          await say(
+            d,
+            `${PREFIX} another git process held the clone's index during the fast-forward — nothing changed, will retry next run`,
+          );
+          await noteStall(d, "git_busy");
+          return finish(d, "git_busy", EXIT.ok, shas);
+        }
+        // HEAD did not move but the tree did (or a killed merge left git's index locked): a
+        // fast-forward that stopped part-way. Its files are the owner's to look at; nothing guesses.
         return await holdJob(
           "merge_stopped",
           `the fast-forward to ${sha7(target)} stopped part-way (HEAD is still ${sha7(head)})${lockLeft ? "; git's index is locked" : ""}`,
-          manualFix(d.root, d.home, head, "merge_stopped"),
+          fixOf("merge_stopped", head, target),
           `${PREFIX} the fast-forward to ${sha7(target)} stopped part-way; the runtime clone needs a manual fix (see \`eff doctor\`)`,
           shas,
         );
+      }
+      if (now !== target) {
+        // HEAD at a third commit: a --ff-only merge only ever moves HEAD to the target, so someone
+        // else moved it (an owner's commit in the instant before the merge), and no tree was swapped
+        dropMarker();
+        await say(
+          d,
+          `${PREFIX} HEAD moved during the fast-forward to ${sha7(target)} — nothing changed`,
+        );
+        return finish(d, "merge_refused", EXIT.ok, shas);
       }
       failedAt = "merge";
     }
@@ -1762,9 +1922,14 @@ async function locked(d: SelfUpdateDeps, work: string, hold: string): Promise<Se
 
 // --- doctor -----------------------------------------------------------------------------------------
 
-/** The doctor #11 view of the last self-update (null when none ever ran). */
+/**
+ * The doctor #11 view of the last self-update (null when none ever ran). `holdPresent`: whether the
+ * HOLD file is there now — a held outcome whose HOLD file the owner has since deleted is a warning
+ * (the next run tries again), not a failure.
+ */
 export function selfUpdateDoctorLine(
   state: JobState,
+  holdPresent?: boolean,
 ): { readonly status: "ok" | "warn" | "fail"; readonly line: string } | null {
   const result = stateToken(state, "selfupdate.result");
   const at = stateNumber(state, "selfupdate.at");
@@ -1776,10 +1941,15 @@ export function selfUpdateDoctorLine(
   const line = `self-update: last result ${result} at ${when}${shas}`;
   const held = HELD_RESULTS[result];
   if (held !== undefined)
-    return {
-      status: "fail",
-      line: `${line} — ${held}: do what ${HOLD_FILE} in the work dir says, then delete it`,
-    };
+    return holdPresent === false
+      ? {
+          status: "warn",
+          line: `${line} — ${held}; ${HOLD_FILE} has been deleted, so the next run tries again`,
+        }
+      : {
+          status: "fail",
+          line: `${line} — ${held}: do what ${HOLD_FILE} in the work dir says, then delete it`,
+        };
   const since = stateNumber(state, "selfupdate.stalled_since");
   if (
     since !== null &&
@@ -1803,18 +1973,26 @@ export function selfUpdateDoctorLine(
 
 /**
  * What doctor #11 reads from the work dir itself, not from the last result: the HOLD file (a held
- * job, whatever job-state says — fail), an APPLYING marker (an interrupted update the next run
- * finishes — warn) and a lock older than LOCK_STALE_MS (warn). Each line names a file, never a path.
+ * job, whatever job-state says — fail), an APPLYING marker (warn: this checkout's — a run in
+ * progress, or an interrupted one the next run finishes — or another checkout's, which only that
+ * checkout's run can finish) and a lock older than LOCK_STALE_MS (warn). Each line names a file,
+ * never a path. `rootReal`: the real path of the checkout doctor runs from.
  */
 export function selfUpdateFileLines(
   cacheDir: string,
   nowMs: number,
-): { readonly status: "ok" | "warn" | "fail"; readonly lines: readonly string[] } {
+  rootReal?: string,
+): {
+  readonly status: "ok" | "warn" | "fail";
+  readonly lines: readonly string[];
+  readonly hold: boolean;
+} {
   const work = workDirOf(cacheDir);
   const lines: string[] = [];
   let status: "ok" | "warn" | "fail" = "ok";
   const st = (name: string): Stats | null => lstatOrNull(path.join(work, name));
-  if (st(HOLD_FILE) !== null) {
+  const hold = st(HOLD_FILE) !== null;
+  if (hold) {
     status = "fail";
     lines.push(
       `self-update: ${HOLD_FILE} is present in the work dir — every run is held until the clone is fixed as it says and it is deleted`,
@@ -1822,16 +2000,24 @@ export function selfUpdateFileLines(
   }
   if (st(APPLYING_FILE) !== null) {
     if (status === "ok") status = "warn";
+    let m: ApplyMarker | "malformed" | null;
+    try {
+      m = readApplyMarker(work);
+    } catch {
+      m = "malformed";
+    }
     lines.push(
-      `self-update: an interrupted update left ${APPLYING_FILE} in the work dir — the next run finishes or rolls it back`,
+      m !== null && m !== "malformed" && rootReal !== undefined && m.root !== rootHashOf(rootReal)
+        ? `self-update: an ${APPLYING_FILE} marker of another checkout is in the work dir — run eff self-update from that checkout, or delete it if that checkout is gone`
+        : `self-update: an ${APPLYING_FILE} marker is in the work dir — a run in progress, or an interrupted one the next run finishes`,
     );
   }
   const lock = st(LOCK_FILE);
   if (lock !== null && nowMs - lock.mtimeMs > LOCK_STALE_MS) {
     if (status === "ok") status = "warn";
     lines.push(
-      `self-update: a lock older than ${String(LOCK_STALE_MS / 3_600_000)} h is in the work dir — the next run breaks it`,
+      `self-update: a lock older than ${String(LOCK_STALE_MS / 3_600_000)} h is in the work dir — a run still going (a Mac that slept mid-run) or one that died; a run takes it over only once its process is gone or after a reboot`,
     );
   }
-  return { status, lines };
+  return { status, lines, hold };
 }

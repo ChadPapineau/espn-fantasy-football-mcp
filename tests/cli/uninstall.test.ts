@@ -199,6 +199,13 @@ describe("uninstall", () => {
     sb.cleanup();
     sb = sandbox({ create: true });
     expect(selfUpdatePurgePlan(sb.cacheDir)).toEqual([]);
+    // never through a cache dir that is itself a symlink (as purgePlan)
+    const real = path.join(sb.dir, "real-cache");
+    mkdirSync(path.join(real, "self-update"), { recursive: true, mode: 0o700 });
+    const linked = path.join(sb.dir, "linked-cache");
+    symlinkSync(real, linked);
+    expect(selfUpdatePurgePlan(linked)).toEqual([]);
+    expect(purgePlan(linked, [], [])).toEqual([]);
   });
   it("`eff uninstall --yes` removes the self-update work dir with the cache", async () => {
     sb = sandbox();

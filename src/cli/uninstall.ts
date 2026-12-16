@@ -187,6 +187,8 @@ function isOwnRunDir(p: string): boolean {
  * clone's next `git worktree prune` (git's own gc prunes it too).
  */
 export function selfUpdatePurgePlan(cacheDir: string): PurgeStep[] {
+  // like purgePlan: never through a cache dir that is itself a symlink or not a directory
+  if (kind(cacheDir) !== "dir") return [];
   const dir = workDirOf(cacheDir);
   const k = kind(dir);
   if (k === null) return [];
