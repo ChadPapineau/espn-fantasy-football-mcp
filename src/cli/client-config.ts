@@ -252,11 +252,11 @@ export interface EnvBlock {
   readonly ours: boolean;
   readonly env: Readonly<Record<string, unknown>>;
   /**
-   * The block sits where its client never reads: under Claude Desktop's `projects` key (Desktop has
-   * no local scope, so the entry registers nothing). Secrecy still reads it: a cookie there is
-   * plaintext on disk all the same (plan 03 §5 #3).
+   * The block sits under Claude Desktop's `projects` key, which Desktop never reads (it has no local
+   * scope, so the entry registers nothing). Secrecy still reads it: a cookie there is plaintext on
+   * disk all the same (plan 03 §5 #3). Not `HeldEntry.unread`, a Claude Code record no session reads.
    */
-  readonly unread?: true;
+  readonly desktopProjects?: true;
 }
 
 /**
@@ -1179,7 +1179,7 @@ export function scanClientConfig(client: "desktop" | "code", file: string): Clie
               name,
               ours: classifyEntry(name, spec).owner === "ours",
               env: spec.env,
-              unread: true,
+              desktopProjects: true,
             });
   const projectFiles: { file: string; state: "ok" | "invalid" }[] = [];
   if (client !== "code")

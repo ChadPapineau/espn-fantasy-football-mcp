@@ -37,6 +37,7 @@ import {
   entryProblems,
 } from "../../src/cli/doctor.js";
 import { main } from "../../src/cli/main.js";
+import { desktopConfigPath } from "../../src/cli/print-config.js";
 import { findRegistrations, manualSteps } from "../../src/cli/uninstall.js";
 import { fakeExec, fakePackage, makeIo, ROOT, sandbox, type Sandbox } from "./helpers.js";
 
@@ -359,13 +360,14 @@ describe("uninstall names every registration it can see (the local scope, `claud
     );
   });
 
-  it("a cookie under Claude Desktop's `projects` key is said whoever's entry it is; no entry there gets a remove step (Desktop never reads that key)", () => {
+  it("a cookie under Claude Desktop's `projects` key is said once per project record, whoever's entry; an entry of ours there gets the cookie note (Desktop never reads that key)", () => {
     sb = sandbox();
-    const desk = path.join(sb.dir, "desktop.json");
-    const proj = path.join(sb.dir, "p");
+    const desk = desktopConfigPath(sb.home);
+    const p = path.join(sb.dir, "p");
+    const q = path.join(sb.dir, "q");
     write(desk, {
       projects: {
-        [proj]: {
+        [p]: {
           mcpServers: {
             "espn-fantasy-football": {
               command: "/n",
@@ -376,18 +378,49 @@ describe("uninstall names every registration it can see (the local scope, `claud
             clean: { command: "/bin/true", env: { PLAIN: "1" } },
           },
         },
+        [q]: { mcpServers: { more: { command: "/bin/true", env: { SWID } } } },
       },
     });
-    const scan = scanClientConfig("desktop", desk);
-    expect(scan.entries).toEqual([]);
-    const steps = manualSteps(sb.home, [], { scans: [scan], plugin: null }).join("\n");
-    const line = `An entry under the projects key of ${desk} (project ${proj}), which Claude Desktop never reads, holds an ESPN cookie-shaped value in its env block: remove it there.`;
-    // ours and another server's, each said once; the clean block is not
-    expect(steps.split(line).length - 1).toBe(2);
-    expect(steps).not.toContain(`Remove the "espn-fantasy-football" entry from ${desk}`);
-    expect(steps).not.toContain("Another MCP server's entry in");
-    expect(steps).not.toContain(S2.slice(0, 16));
-    expect(steps).not.toContain("0000000001");
+    const found = findRegistrations(sb.home);
+    expect(found.scans.find((x) => x.client === "desktop")?.entries).toEqual([]);
+    const steps = manualSteps(sb.home, [], found);
+    const lineOf = (dir: string): string =>
+      `An entry under the projects key of ${desk} (project ${dir}), which Claude Desktop never reads, holds an ESPN cookie-shaped value in its env block: remove it there.`;
+    // each project record once, in file order; ours (p) carries the note, another server's (q) does not
+    expect(steps.filter((s) => s === lineOf(p))).toHaveLength(1);
+    expect(steps.filter((s) => s === lineOf(q))).toHaveLength(1);
+    const at = steps.indexOf(lineOf(p));
+    expect(steps[at + 1]).toMatch(
+      /^ {2}its env block holds an ESPN cookie .*backups and history may keep it/,
+    );
+    expect(steps.indexOf(lineOf(q))).toBeGreaterThan(at);
+    expect(steps[steps.indexOf(lineOf(q)) + 1]).not.toContain("its env block holds an ESPN cookie");
+    const t = steps.join("\n");
+    expect(t).not.toContain("Another MCP server's entry in");
+    expect(t).not.toContain(S2.slice(0, 16));
+    expect(t).not.toContain("0000000001");
+  });
+
+  it("a clean Claude Desktop entry of ours gets no cookie note from a cookie under the projects key with the same key", () => {
+    sb = sandbox();
+    const desk = desktopConfigPath(sb.home);
+    const p = path.join(sb.dir, "p");
+    const entry = { command: "/n", args: ["/c/dist/cli.js", "serve"] };
+    write(desk, {
+      mcpServers: { "espn-fantasy-football": entry },
+      projects: { [p]: { mcpServers: { "espn-fantasy-football": { ...entry, env: { X: S2 } } } } },
+    });
+    const steps = manualSteps(sb.home, [], findRegistrations(sb.home));
+    const remove = steps.findIndex((s) =>
+      s.startsWith(`Remove the "espn-fantasy-football" entry from ${desk} (Claude Desktop)`),
+    );
+    expect(remove).toBeGreaterThanOrEqual(0);
+    expect(steps[remove + 1] ?? "").not.toContain("its env block holds an ESPN cookie");
+    const under = steps.indexOf(
+      `An entry under the projects key of ${desk} (project ${p}), which Claude Desktop never reads, holds an ESPN cookie-shaped value in its env block: remove it there.`,
+    );
+    expect(under).toBeGreaterThan(remove);
+    expect(steps[under + 1]).toContain("its env block holds an ESPN cookie");
   });
 
   it("nothing found: the generic steps stand; a Desktop entry found is named with its file", () => {

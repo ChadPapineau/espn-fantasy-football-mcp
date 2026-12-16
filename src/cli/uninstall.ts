@@ -560,21 +560,30 @@ function stepLines(
       `${n.ownKey ? `The "${SERVER_NAME}" key in` : "An entry in"} ${where} launches ${n.target ?? "a command line uninstall does not print"}, and uninstall cannot tell what it launches (${n.why ?? "?"}): it is not removed here — check what it is before removing anything.`,
     );
   }
-  // another server's env block holding an ESPN cookie: said (value-free), never edited; a block under
+  // another server's env block holding an ESPN cookie: said (value-free), never edited. A block under
   // Claude Desktop's `projects` key (which Desktop never reads, so no entry there is a registration
-  // with its own step) is said whoever's entry it is
-  for (const x of found.scans)
-    for (const b of x.envBlocks) {
-      if (cookieFindings(b.env).length === 0) continue;
-      if (b.unread === true)
-        out.push(
-          `An entry under the projects key of ${b.file} (project ${b.dir ?? "?"}), which Claude Desktop never reads, holds an ESPN cookie-shaped value in its env block: remove it there.`,
-        );
-      else if (!b.ours)
-        out.push(
-          `Another MCP server's entry in ${b.file}${b.dir === null ? "" : ` (project ${b.dir})`} holds an ESPN cookie-shaped value in its env block: remove it there.`,
-        );
-    }
+  // with its own step) is said whoever's entry it is, once per project record, with COOKIE_NOTE when
+  // an entry of ours there holds the cookie (as for a registration of ours)
+  const withCookie = found.scans
+    .flatMap((x) => x.envBlocks)
+    .filter((b) => cookieFindings(b.env).length > 0);
+  const projectsLine = (b: { file: string; dir: string | null }): string =>
+    `An entry under the projects key of ${b.file} (project ${b.dir ?? "?"}), which Claude Desktop never reads, holds an ESPN cookie-shaped value in its env block: remove it there.`;
+  const oursUnderProjects = new Set(
+    withCookie.filter((b) => b.desktopProjects === true && b.ours).map(projectsLine),
+  );
+  const saidUnderProjects = new Set<string>();
+  for (const b of withCookie)
+    if (b.desktopProjects === true) {
+      const line = projectsLine(b);
+      if (saidUnderProjects.has(line)) continue;
+      saidUnderProjects.add(line);
+      out.push(line);
+      if (oursUnderProjects.has(line)) out.push(`  ${COOKIE_NOTE}`);
+    } else if (!b.ours)
+      out.push(
+        `Another MCP server's entry in ${b.file}${b.dir === null ? "" : ` (project ${b.dir})`} holds an ESPN cookie-shaped value in its env block: remove it there.`,
+      );
   out.push(
     copiedSkills.length > 0
       ? `Delete the Skills copied into ${skillsCopyDir(home)}: ${copiedSkills.map((d) => path.basename(d)).join(", ")}`

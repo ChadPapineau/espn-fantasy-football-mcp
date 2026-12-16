@@ -194,18 +194,20 @@ describe("rows #2/#3: Claude Code user and local scope (sibling QA-2-063)", () =
   it("row 3 still reads a cookie under Claude Desktop's `projects` key: it registers nothing, but it is plaintext on disk (plan 03 §5 #3)", () => {
     sb = sandbox();
     const f = path.join(sb.dir, "desktop.json");
-    const dir = folder(sb, "a");
+    const a = folder(sb, "a");
+    const b = folder(sb, "b");
     writeFileSync(
       f,
       JSON.stringify({
         mcpServers: { top: { command: "/bin/true", env: { PLAIN: "1" } } },
         projects: {
-          [dir]: {
+          [a]: {
             mcpServers: {
               [KEY]: { ...ours(sb), env: { ESPN_S2: "x" } },
               other: { command: "/bin/true", env: { SWID: "x" } },
             },
           },
+          [b]: { mcpServers: { more: { command: "/bin/true", env: { SWID: "x" } } } },
         },
       }),
     );
@@ -214,33 +216,34 @@ describe("rows #2/#3: Claude Code user and local scope (sibling QA-2-063)", () =
     expect(sc.entries).toEqual([]);
     expect(sc.others).toBe(1);
     expect(sc.held.map((h) => h.name)).toEqual(["top"]);
-    // secrecy reads both maps; the projects ones are marked as never read by Desktop
-    expect(sc.envBlocks.map((b) => [b.name, b.ours, b.dir, b.scope, b.unread])).toEqual([
+    // secrecy reads every map, in file order; the projects ones are marked as never read by Desktop
+    expect(sc.envBlocks.map((x) => [x.name, x.ours, x.dir, x.scope, x.desktopProjects])).toEqual([
       ["top", false, null, "desktop", undefined],
-      [KEY, true, dir, "desktop", true],
-      ["other", false, dir, "desktop", true],
+      [KEY, true, a, "desktop", true],
+      ["other", false, a, "desktop", true],
+      ["more", false, b, "desktop", true],
     ]);
     const r = checkClientSecrecy([sc]);
     expect(r.status).toBe("config");
-    expect(r.details).toHaveLength(1);
-    expect(r.details[0]).toMatch(
-      /^desktop \(projects key .+, which Claude Desktop never reads\): an env key named like an ESPN cookie$/,
-    );
+    expect(r.details).toEqual([
+      `desktop (projects key ${a}, which Claude Desktop never reads): an env key named like an ESPN cookie`,
+      `desktop (projects key ${b}, which Claude Desktop never reads): an env key named like an ESPN cookie`,
+    ]);
     // without the cookies, the same file is clean
     writeFileSync(
       f,
       JSON.stringify({
-        projects: { [dir]: { mcpServers: { other: { command: "/bin/true", env: { A: "1" } } } } },
+        projects: { [a]: { mcpServers: { other: { command: "/bin/true", env: { A: "1" } } } } },
       }),
     );
     expect(checkClientSecrecy([scanClientConfig("desktop", f)]).status).toBe("ok");
-    // Claude Code's projects key is local scope, never marked unread
+    // Claude Code's projects key is local scope, never marked as Desktop's
     const code = scan(sb, {
-      projects: { [dir]: { mcpServers: { other: { command: "/bin/true", env: { SWID: "x" } } } } },
+      projects: { [a]: { mcpServers: { other: { command: "/bin/true", env: { SWID: "x" } } } } },
     });
-    expect(code.envBlocks.map((b) => [b.scope, b.unread])).toEqual([["local", undefined]]);
+    expect(code.envBlocks.map((x) => [x.scope, x.desktopProjects])).toEqual([["local", undefined]]);
     expect(checkClientSecrecy([code]).details).toEqual([
-      expect.stringMatching(/^code \(local scope, .+\): an env key named like an ESPN cookie$/),
+      `code (local scope, ${a}): an env key named like an ESPN cookie`,
     ]);
   });
 });

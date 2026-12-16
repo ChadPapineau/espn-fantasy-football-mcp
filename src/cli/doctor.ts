@@ -1282,8 +1282,8 @@ export function checkClientSecrecy(scans: readonly ClientConfigScan[]): DoctorRo
     for (const b of s.envBlocks) {
       any = true;
       const where =
-        b.unread === true
-          ? `${s.client} (projects key ${b.dir ?? "?"}, which Claude Desktop never reads)`
+        b.desktopProjects === true
+          ? `desktop (projects key ${b.dir ?? "?"}, which Claude Desktop never reads)`
           : b.scope === "desktop"
             ? s.client
             : whereOf(b.scope, b.dir);
