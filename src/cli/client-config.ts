@@ -251,6 +251,12 @@ export interface EnvBlock {
   readonly name: string;
   readonly ours: boolean;
   readonly env: Readonly<Record<string, unknown>>;
+  /**
+   * The block sits where its client never reads: under Claude Desktop's `projects` key (Desktop has
+   * no local scope, so the entry registers nothing). Secrecy still reads it: a cookie there is
+   * plaintext on disk all the same (plan 03 §5 #3).
+   */
+  readonly unread?: true;
 }
 
 /**
@@ -1158,6 +1164,23 @@ export function scanClientConfig(client: "desktop" | "code", file: string): Clie
     }
   };
   for (const m of scopedServerMaps(client, read.value)) take(m, file);
+  // Secrecy reads every env block the file holds (plan 03 §5 #3), also where its client never looks:
+  // Claude Desktop's `projects` maps register nothing (`scopedServerMaps`), but a cookie pasted under
+  // one is still plaintext on disk. Same bounds as Claude Code's local scope.
+  if (client === "desktop")
+    for (const m of scopedServerMaps("code", read.value))
+      if (m.scope === "local")
+        for (const [name, spec] of Object.entries(m.servers))
+          if (isObj(spec) && isObj(spec.env))
+            envBlocks.push({
+              scope: "desktop",
+              file,
+              dir: m.dir,
+              name,
+              ours: classifyEntry(name, spec).owner === "ours",
+              env: spec.env,
+              unread: true,
+            });
   const projectFiles: { file: string; state: "ok" | "invalid" }[] = [];
   if (client !== "code")
     return {

@@ -1271,7 +1271,8 @@ async function launchConfigRow(
 /**
  * Row 3: no cookie-shaped env value and no ESPN_S2/SWID-named key in any client config — every
  * scope Claude Code keeps (user, local, and the project `.mcp.json` files: Stage C finding
- * doctor-project-scope-mcp-json-unscanned) and Claude Desktop's. Never a value: where it is and what.
+ * doctor-project-scope-mcp-json-unscanned) and Claude Desktop's, its `projects` key included (Desktop
+ * never reads it, but a cookie there is plaintext on disk). Never a value: where it is and what.
  */
 export function checkClientSecrecy(scans: readonly ClientConfigScan[]): DoctorRow {
   const title = "Client config secrecy";
@@ -1280,7 +1281,12 @@ export function checkClientSecrecy(scans: readonly ClientConfigScan[]): DoctorRo
   for (const s of scans) {
     for (const b of s.envBlocks) {
       any = true;
-      const where = b.scope === "desktop" ? s.client : whereOf(b.scope, b.dir);
+      const where =
+        b.unread === true
+          ? `${s.client} (projects key ${b.dir ?? "?"}, which Claude Desktop never reads)`
+          : b.scope === "desktop"
+            ? s.client
+            : whereOf(b.scope, b.dir);
       for (const f of cookieFindings(b.env))
         details.push(
           f === "key"

@@ -359,6 +359,37 @@ describe("uninstall names every registration it can see (the local scope, `claud
     );
   });
 
+  it("a cookie under Claude Desktop's `projects` key is said whoever's entry it is; no entry there gets a remove step (Desktop never reads that key)", () => {
+    sb = sandbox();
+    const desk = path.join(sb.dir, "desktop.json");
+    const proj = path.join(sb.dir, "p");
+    write(desk, {
+      projects: {
+        [proj]: {
+          mcpServers: {
+            "espn-fantasy-football": {
+              command: "/n",
+              args: ["/c/dist/cli.js", "serve"],
+              env: { X: S2 },
+            },
+            other: { command: "/bin/true", env: { SWID } },
+            clean: { command: "/bin/true", env: { PLAIN: "1" } },
+          },
+        },
+      },
+    });
+    const scan = scanClientConfig("desktop", desk);
+    expect(scan.entries).toEqual([]);
+    const steps = manualSteps(sb.home, [], { scans: [scan], plugin: null }).join("\n");
+    const line = `An entry under the projects key of ${desk} (project ${proj}), which Claude Desktop never reads, holds an ESPN cookie-shaped value in its env block: remove it there.`;
+    // ours and another server's, each said once; the clean block is not
+    expect(steps.split(line).length - 1).toBe(2);
+    expect(steps).not.toContain(`Remove the "espn-fantasy-football" entry from ${desk}`);
+    expect(steps).not.toContain("Another MCP server's entry in");
+    expect(steps).not.toContain(S2.slice(0, 16));
+    expect(steps).not.toContain("0000000001");
+  });
+
   it("nothing found: the generic steps stand; a Desktop entry found is named with its file", () => {
     sb = sandbox();
     const generic = manualSteps(sb.home).join("\n");
