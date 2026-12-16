@@ -1,6 +1,6 @@
 {
   "name": "espn-fantasy-football",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Format-aware fantasy-football analysis of your own ESPN league: a local, read-only MCP server plus decision Skills.",
   "author": {
     "name": "Chad Papineau",

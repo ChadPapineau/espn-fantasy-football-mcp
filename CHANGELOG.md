@@ -8,11 +8,185 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
 
 ## [Unreleased]
 
-From 2026-12-01 `main` carries this section as it stands here: round 10's build (`dee2383`) for the server
-and the Skills, unchanged, and the chat plugin's build (`ef18c04`, `458bffd`, `a335403` and the checks' corrections after `3086e1f`). The plugin
-eval's round 10 ran on the Skills, cases and server as `dee2383` builds them and met plan 09 §5.2's bar
-on both models: B11 Lane 2 and B15 pass (`docs/evals/stage-c-plugin-eval.md`; `docs/plan/changelog.md`
-§R19, R19-2). No version is tagged; a tag is the owner's choice.
+### Added
+
+- **Yahoo port P1: `scripts/dev/a17-check.mjs` (R21-4).** A dev script, ported from the sibling, that
+  runs Claude Code headlessly against the fixture server's `core` toolset and reports whether Claude
+  Code shows a tool's `structuredContent` to the model (plan 10 A11b's copy count). It stops the CLI's
+  process group on exit, SIGTERM and SIGHUP, never reads an API error line as the model's answer and
+  keeps no session record; tests use a stub CLI only. Not part of the package or of any tool.
+
+- **Roadmap C25 Stages 1, 2 and 2b: median-game leagues in the season simulator, behind
+  `EFF_MEDIAN_GAME` (default `off`, output unchanged), and a shared season simulation.**
+  `src/domain/analytics/median.ts` ranks one week's scores against the league median, infers whether
+  the standings count one result per game or two (also when the standings view is one week behind the
+  matchups) and rebuilds past median results from the scores. When the median game is on, the
+  simulator adds one result per remaining regular-season week to each team's wins, losses and ties
+  (never to points for or against, never to the head-to-head tiebreak), the clinch and elimination
+  bound counts those weeks, and the weekly scoring model divides points for by the games actually
+  played instead of halving the mean when the standings count two results a week. `EFF_MEDIAN_GAME`:
+  `off` (as before), `on` (past median results computed from the scores when ESPN's standings do not
+  count them), `auto` (on only when the standings count two results per week). It reaches
+  `espn_analyze_matchup` with `mode: season`, the lineup's points-for exchange rate and the playoff
+  chances the schedule, roster, waiver and trade tools read. A season simulation with exactly the same
+  inputs and seed is now computed once per server and shared (`src/mcp/seasonCache.ts`; the clock
+  stamps re-stamped on reuse; a cancelled or deadline-cut run is never shared, and a call waiting on
+  another call's run stops when its own call is cancelled). With the variable unset, `off`, or `auto`
+  in a league whose standings count one result per game, every tool result and `tools/list` are
+  byte-identical (ruling R21-1: the golden under unset, `off` and `auto`; every fx-10h fixture under
+  unset, over two passes 3 minutes apart, and `auto`, against digests computed before C25
+  (`fixtures/golden/fx-10h-variants.json`); the simulator's scenarios against digests computed before
+  C25; and the cache on and off at two clock times). Deferred to the batched Lane 2 round: stakes, leverage and
+  the final-place table (the rest of Stage 1's design), the served `median` block and warnings (Stage
+  3), ESPN's `scoringEnhancementType` in the league rules, and seed sharing across tools (Stage 4).
+- **Roadmap C17 Stages A and B: `eff tune` fits each position's weekly CV and reports band coverage
+  (output unchanged).** On a final week the retrospective now also stores, with its proposal set, the
+  position-CV evidence of the forecasts it scored: closed-form Gamma CRPS sums per position (QB, RB, WR,
+  TE, K) on a 0.05 grid refined to 0.005, and how often outcomes fell inside the served p10–p90 and 1-sd
+  bands. The `eff tune` dry run prints a dispersion section (the CV in effect, the CRPS argmin, two
+  diagnostics, the step proposed or why not, and coverage with Wilson and week-clustered 95% intervals);
+  `--json` adds `dispersion`. `position_cv.<POS>` proposals (one 0.05 step at most, only when the gain
+  holds in both halves of the window, and only in a set with no other proposal) are applied by
+  `eff tune --apply` like the other parameters, and an applied value reaches v1, v2's fallback, the
+  waiver values (also in the injury cascade's claim verdicts), the replacement values, the schedule's streamer spread, the roster audit's drop
+  values and the retrospective's ESPN comparator. A tuned `position_cv.QB` replaces the pass-TD
+  formula. With no `position_cv` applied every tool result is byte-identical (ruling R21-1; the
+  golden's new `retro_calls`, its `tuned_calls` — the E1-fed, roster-reading and retrospective calls
+  with a tuned document holding no `position_cv`, frozen before C17 — and a `shrink_k`-only document
+  checked against the untuned digests). Once a `position_cv` is applied, the retrospective's ESPN
+  comparator uses it for every week it scores, including weeks served before the apply, so `crps_espn`
+  for past weeks can change (as an applied `weight_espn` already does). Every final-week set stored from this version on lists `position_cv.*`
+  evaluations, so an older build reads each such set (and a tuned file holding `position_cv.*`) as
+  invalid. Deferred to the batched Lane 2 round: Stage C (the retrospective's `coverage_1sd`
+  fields) and Stage D (the disagreement term).
+- **Roadmap C35 Stage 1 and 1b: the opponent's lineup as set against his best (domain only, not
+  served).** `src/domain/analytics/opponent-lineup.ts` reads the opponent's set and best lineups and
+  up to 30 seat issues (ids and enums only). E3's request takes a new option, `opponent_lineup`
+  (default off, and no tool passes it yet), that adds `p_win_vs_set`, `p_win_vs_best`, `mu_set`,
+  `mu_best`, a signed `points_at_risk` and `set_is_best`, computed on the same Monte Carlo paths as
+  `p_win`. `fixtures/golden/output-neutral.json` holds `tools/list`, the prompts and resources
+  lists, every resource's contents and the `espn_analyze_matchup` results byte-identical to the
+  committed state (ruling R21-1). With the option on, every existing field is unchanged too when the
+  same Monte Carlo paths complete; under a real CPU-deadline cut the extra draws can leave fewer paths
+  done, which Stage 2 must budget for. `scripts/research/opponent-lineup-rate.ts` measures offline,
+  from the committed held-out seasons, how often a manager plays his best lineup: 46.7% of 304
+  team-weeks. Stage 2, which serves the field, waits for the batched Lane 2 round (R21-3).
+- **Roadmap C12 Stages 1 and 2: an estimate for a questionable player ESPN projects at 0, behind
+  `EFF_ESPN_ZERO_Q` (default `espn`, output unchanged).** With `EFF_ESPN_ZERO_Q=estimate`, a player
+  ESPN lists QUESTIONABLE or DAY_TO_DAY and projects at 0 for the coming week is valued as a
+  discounted P(active) times his points if active, instead of a certain 0. ESPN's 0 stays in
+  `inputs.espn`, `weight_espn` is 0 for that week, and one assumption names both outcomes and the
+  inactives time. No estimate is made when ESPN also zeroes his next game. Every tool that values
+  players through E1 reads it: E2, E3, `espn_analyze_roster`, `espn_analyze_schedule`, and
+  `espn_analyze_waivers` under `EFF_TOOLSET=full` with `value_source` `auto` or `ensemble`. Trades,
+  replacement value and waivers valued on ESPN's numbers still read ESPN's 0. The blend weight (6) is
+  unverified (`docs/evals/c12-espn-zero-q.md`). Stage 3 (the default flip, a structured field, the
+  tool-outputs row) waits for the batched Lane 2 round.
+- Internal (C12): `src/domain/analytics/espn-zero.ts` and `ESPN_ZERO_Q`; the haircut (0.89) fitted
+  offline from committed nflverse data (`tests/backtest/q-active.test.ts`). The golden
+  `fixtures/golden/output-neutral.json` now also covers E1, E2, E3, roster, schedule and ensemble
+  waivers results (`espn_get_roster` as a control): byte-identical to the code before C12 under
+  `espn`, and under `estimate` on the fixtures (ruling R21-1). `tests/mcp/espn-zero-q.test.ts` drives
+  `estimate` end to end. Stored projections mark an overridden week in their trace.
+- **Roadmap C7 Stages A and B: roster snapshot integrity checks, `eff integrity` and the
+  `EFF_INTEGRITY` hook (default `off`, output unchanged).** `eff integrity [--week N] [--json]`
+  checks the newest stored roster snapshot with no ESPN request: a player on two rosters or twice in
+  one, the team set, a slot over its seats or not in the league, IR and roster limits, and ESPN's
+  injury status and NFL team against the official injury report (k/n with a 95 % interval; no flag
+  until the base rate is calibrated). It prints codes, counts and ESPN player and team ids only and
+  exits 1 on a hard finding. A holder that is not the roster's team (H3) is counted but held, because its base
+  rate is unknown. A team missing from the newest snapshot is found against the previous snapshot
+  run's teams (the store holds no league size). The nightly `eff snapshot roster` logs the same
+  summary (`espn.integrity.summary`), and `eff doctor` gains row 26. `EFF_INTEGRITY=log` checks every
+  roster read the tools make, and for waivers and trades the free-agent pool against the rosters, and
+  logs codes and counts; output stays byte-identical and no request is added. `EFF_INTEGRITY=warn`
+  re-reads a faulty roster read (or the older of the pool and the rosters) once when the call site's
+  audited reserve still fits the 3-request budget, and adds one `partial:` line when the fault
+  persists or could not be re-read (the live scoreboard's roster read, already its third, is never
+  re-read and says a fault as not re-read). It changes tool output, so it stays off by default until
+  the batched Lane 2 round, which also adds the tool-outputs sentence (Stage C).
+- Internal (C7): `src/domain/league/integrity.ts`, `src/domain/analytics/integrity-status.ts`,
+  `src/mcp/integrity.ts` (the hook, the reserve audit of all 14 `rostersOf` call sites, measured by
+  `tests/mcp/integrity-reserve-measured.test.ts` on a cold cache under core and full) and
+  `src/mcp/integrity-log.ts`; `cachedOnly` moved from `ops.ts` to `common.ts` unchanged. The golden
+  `fixtures/golden/output-neutral.json` gains `roster_calls` (every other roster-reading tool,
+  computed on the code before C7): byte-identical, with `tools/list`, the lists, the matchup and E1-fed
+  calls, under `EFF_INTEGRITY` unset, `off` and `log` (ruling R21-1); `log` is also proved
+  identical on a cold cache and a rejected stored session (`tests/mcp/integrity-log-neutral.test.ts`);
+  `warn` is tested on its own. The design is committed as `docs/evals/c7-integrity.md`, with the
+  interpretations as built: H5/H6 turn soft only when the settings are older than the roster body by
+  more than the settings TTL (1 day), and the user's `force_refresh` answers X1's gate shortcut only
+  when the rosters are the older view.
+- **The chat Skills update themselves** (owner's request of 2026-12-09: "everything is automatically
+  updated and applied from code to chat in Claude Desktop"). `npm run build:chat-plugin` also writes a
+  committed, Skills-only marketplace copy, `plugins/espn-fantasy-football-chat/`, listed in
+  `.claude-plugin/marketplace.json`; the Claude Desktop chat adds this repository as a marketplace
+  (Customize > Plugins > Add marketplace, Sync automatically) and installs it, and a new version reaches
+  the account on its own. `plugins/espn-fantasy-football-chat.lock.json` records the content's digest and
+  bumps the version whenever the Skills change, and only then; `--check` and the unit suite refuse a
+  stale copy, lock or marketplace entry (`scripts/skills/chat-marketplace.mjs`,
+  `tests/skills/chat-marketplace.test.ts`). The uploadable zips remain as a manual fallback.
+
+### Changed
+
+- **Yahoo port P1: structural week bounds named once (R21-4; output unchanged).** `src/config/weeks.ts`
+  names the `scoringPeriodId` bound (22), a tool's input `week` (18) and a matchup period (17); every
+  schema, bound and range check that means one of them imports it, and `tests/config/weeks.test.ts`
+  fails on a stray literal. Every value is unchanged, so `tools/list` and every tool result stay
+  byte-identical (ruling R21-1; the goldens pass unchanged).
+- **Yahoo port P1: `eff doctor` row 2's fix for a bad local-scope Claude Code entry** now says to re-run
+  `eff print-config` in that folder with `--scope local` (a user-scope replacement would not reach it),
+  and a `projects` key in Claude Desktop's config no longer counts as a registration (Desktop has no
+  local scope). Row 3's cookie check and `eff uninstall` still read the env blocks under that key and
+  name them as a place Desktop never reads: a cookie there is plaintext on disk all the same (plan 03
+  §5 #3). `eff uninstall` says each such project record once, with the cookie note (the file's backups
+  and history may keep it) when the entry holding it is this server's. The first version of this
+  change, `59b6c16`, had stopped reading those blocks; fixed in `4893eef` and `a277554`. CLI text only.
+  `tests/cli/doctor-local-scope.test.ts` runs the sibling's local-scope cases against doctor's session
+  model.
+- **Yahoo port P1: the two-process publish test is deterministic.** The child holds the job lock until
+  the parent has made its attempt (a `release` line on stdin, bounded at 60 s), so a slow start on a
+  loaded shard can no longer let both publish. An audit with every fast-check property disabled found
+  no branch of a 100 %-gated file that only a random property reaches.
+- **Parked for the batched Lane 2 round (R21-3): the sibling's lineup tie fix** (totals in player-key
+  order, changes chosen from the players, never the solve's tie-breaks). It changes
+  `espn_analyze_lineup`'s `swaps[]` and `delta_vs_next` bands when two bench players enter at once, so
+  it was reverted on the branch and kept as `docs/scratch/parked/yahoo-p1-lineup-ties.patch`.
+
+- **The roster Skills play the long game** (owner's request after the 2026-12-09 briefing that said
+  moves barely mattered because the bye was clinched). Two new shared references,
+  `skills/_shared/references/long-game.md` and `usage-signals.md`, linked from `weekly`, `waivers`,
+  `roster-audit` and `schedule-plan`: every add, drop, start and claim is judged over all remaining
+  weeks through the playoffs, weighted by P(alive) and by confidence that far out; a five-part drop
+  test (remaining-weeks value, injury insurance, week-specific fit, chance he is gone when needed,
+  depth of the free pool) that prefers dropping from deep positions (D/ST, K, a second TE) over thin
+  ones (RB); bench spots and waiver priority as scarce assets (a free-agent add costs no priority);
+  the standing sets the target (a clinched team's target is weeks 16–17, never "this week does not
+  matter"). The coverage rule: waiver analysis runs one position per call (at most three), `warnings[]`
+  is read first, and a truncated list or a "no claim" result never covers a position the tool did not
+  evaluate (the tool reads one page of the pool when given several). `weekly` names the weakest
+  starting slot unprompted, runs the roster-audit view and prints a short Playoff outlook block.
+  `xfp_gap` is read by its sign (negative: scored above usage, a regression risk), with quarterback
+  change, target split, rival need and queue position as required checks and tool output labelled
+  apart from the Skill's reading. Skill text only; no `src/` change. By R21-1 a Skill change waits
+  for the batched Lane 2 round.
+
+## [0.1.0] - 2026-12-09
+
+The first tagged release (ruling R21-2, `docs/plan/changelog.md` §R21). It is the whole read-only
+product as built from 2026-10-05: the local stdio MCP server with 34 read-only tools (18 under the
+default `EFF_TOOLSET=core`), 13 prompts and 10 resources, the `eff` CLI, the settings-driven scoring
+engine, the decision engines and the 13 Skills, shipped as a Claude Code plugin, plus the Skills for
+the Claude Desktop chat as an uploadable plugin (`npm run build:chat-plugin`). The write module is
+not built (its seam is declared in code). The server and the Skills behave exactly as the build
+that passed the plugin eval's round 10 (`dee2383`, carried on `main` from `894f7da`): plan 09
+§5.2's bar met on Sonnet and Opus, so B11 Lane 2 and B15 pass (`docs/evals/stage-c-plugin-eval.md`;
+§R19, R19-2). No file under `src/` or `skills/` changed since `894f7da` except the version this
+release stamps (`package.json`, `src/version.ts`, the plugin manifests and each Skill's
+`metadata.version`, 0.0.0 → 0.1.0; the regenerated `fx-10h` fixture manifests record it as
+`engine.package_version`, which nothing in `src/` reads), which by R21-2 is not a behaviour change. The release's
+tarball and its `.sha256` are on the GitHub Release (README "Install from a release"). The entries
+below are every notable change of the build.
 
 ### Added
 
@@ -244,6 +418,11 @@ on both models: B11 Lane 2 and B15 pass (`docs/evals/stage-c-plugin-eval.md`; `d
 
 ### Changed
 
+- **A release whose CHANGELOG section is over GitHub's release-body limit still releases
+  (`scripts/ci/check-changelog.mjs`).** GitHub refuses a release body over 125,000 characters, and
+  this release's section (the whole build) is longer. The release notes are then the section's lead
+  and a link to the full section in `CHANGELOG.md` at the tag (also in the tarball); a lead itself
+  over the limit fails the check before `npm pack`.
 - **A missing or rejected ESPN session (rulings R10-7, R10-10, R10-11, R10-17 to R10-19, R10-23).**
   On a public league the transaction feed is read without cookies whenever no accepted session is
   at hand (nothing stored, or a session ESPN rejected), in the server and in the transactions job.

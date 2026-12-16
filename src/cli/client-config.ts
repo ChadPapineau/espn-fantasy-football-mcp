@@ -251,6 +251,12 @@ export interface EnvBlock {
   readonly name: string;
   readonly ours: boolean;
   readonly env: Readonly<Record<string, unknown>>;
+  /**
+   * The block sits under Claude Desktop's `projects` key, which Desktop never reads (it has no local
+   * scope, so the entry registers nothing). Secrecy still reads it: a cookie there is plaintext on
+   * disk all the same (plan 03 §5 #3). Not `HeldEntry.unread`, a Claude Code record no session reads.
+   */
+  readonly desktopProjects?: true;
 }
 
 /**
@@ -677,7 +683,8 @@ export interface ServerMap {
 /**
  * Every `mcpServers` map of a client config with its scope: the top-level one (Claude Desktop;
  * Claude Code's user scope) and each `projects["<dir>"].mcpServers` (Claude Code's LOCAL scope —
- * `claude mcp add`'s default — which a cookie pasted into an `--env` lands in).
+ * `claude mcp add`'s default — which a cookie pasted into an `--env` lands in). Claude Desktop's
+ * config is read at its top level only.
  */
 export function scopedServerMaps(client: "desktop" | "code", parsed: unknown): ServerMap[] {
   if (!isObj(parsed)) return [];
@@ -688,7 +695,8 @@ export function scopedServerMaps(client: "desktop" | "code", parsed: unknown): S
       dir: null,
       servers: parsed.mcpServers,
     });
-  if (isObj(parsed.projects))
+  // Claude Desktop has no local scope: a `projects` key in its config is never read (sibling @9b25e8c)
+  if (client === "code" && isObj(parsed.projects))
     for (const [dir, p] of Object.entries(parsed.projects).slice(0, MAX_CLIENT_PROJECTS))
       if (isObj(p) && isObj(p.mcpServers)) out.push({ scope: "local", dir, servers: p.mcpServers });
   return out;
@@ -1156,6 +1164,23 @@ export function scanClientConfig(client: "desktop" | "code", file: string): Clie
     }
   };
   for (const m of scopedServerMaps(client, read.value)) take(m, file);
+  // Secrecy reads every env block the file holds (plan 03 §5 #3), also where its client never looks:
+  // Claude Desktop's `projects` maps register nothing (`scopedServerMaps`), but a cookie pasted under
+  // one is still plaintext on disk. Same bounds as Claude Code's local scope.
+  if (client === "desktop")
+    for (const m of scopedServerMaps("code", read.value))
+      if (m.scope === "local")
+        for (const [name, spec] of Object.entries(m.servers))
+          if (isObj(spec) && isObj(spec.env))
+            envBlocks.push({
+              scope: "desktop",
+              file,
+              dir: m.dir,
+              name,
+              ours: classifyEntry(name, spec).owner === "ours",
+              env: spec.env,
+              desktopProjects: true,
+            });
   const projectFiles: { file: string; state: "ok" | "invalid" }[] = [];
   if (client !== "code")
     return {

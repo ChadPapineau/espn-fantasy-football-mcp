@@ -12,6 +12,7 @@
 // the players a result is about, so a call stays inside the 8 s CPU deadline. Results are capped at
 // 10 000 chars (C8), `meta.estimate`.
 import { z } from "zod/v4";
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import {
   analyzeMatchupWin,
   analyzeReplacement,
@@ -114,6 +115,7 @@ import {
   matchupMultiplier,
   type DefensePosition,
 } from "./datasets-p1.js";
+import { integritySite } from "../integrity.js";
 import { rostersOf } from "./roster.js";
 import {
   code,
@@ -331,7 +333,7 @@ export const readingSchema = z.strictObject({
   p_bye: prob,
   p_champion: probNull,
   seed_distribution: z.array(z.strictObject({ seed: count, p: prob })).max(20),
-  p_alive_by_week: z.array(weekP).max(22),
+  p_alive_by_week: z.array(weekP).max(SCORING_PERIOD_MAX),
   tiebreak_chain: z.array(code).max(10),
   cutoff: z.strictObject({
     seed_line: z.number(),
@@ -489,7 +491,16 @@ export const analyzeMatchupTool = defineTool({
       let projections: Map<number, TeamWeekProjection[]> | null = null;
       const rostersRead = { refused: false };
       const rosters = await withinBudget(
-        () => rostersOf(ctx, b.w, inputs, warnings, args, null),
+        () =>
+          rostersOf(
+            ctx,
+            b.w,
+            inputs,
+            warnings,
+            args,
+            null,
+            integritySite(ctx, "analyze_matchup_season"),
+          ),
         warnings,
       ).catch((e: unknown) => {
         if (!isOptionalReadFailure(e)) throw e;
@@ -604,7 +615,15 @@ export const analyzeMatchupTool = defineTool({
     // game states; the dataset, 0 requests once refreshed); mMatchup only when the box score cannot
     // name the opponent or the week is a later week of a multi-week period (the period's earlier
     // points); ESPN's live numbers, a cross-check, last.
-    const rosters = await rostersOf(ctx, b.w, inputs, warnings, args, team);
+    const rosters = await rostersOf(
+      ctx,
+      b.w,
+      inputs,
+      warnings,
+      args,
+      team,
+      integritySite(ctx, "analyze_matchup", args.mode === "live" ? 1 : 0),
+    );
     const mine = rosters.find((r) => r.team.team_id === team);
     if (mine === undefined) throw new EffError("NOT_FOUND");
     const actual = new Map<number, number | null>();
@@ -787,9 +806,9 @@ export const replacementSchema = z.strictObject({
     .array(
       z.strictObject({
         position,
-        starter_baseline_weekly: z.array(weekPoints).max(22),
+        starter_baseline_weekly: z.array(weekPoints).max(SCORING_PERIOD_MAX),
         starter_baseline_ros: z.number(),
-        stream_baseline_weekly: z.array(weekPoints).max(22),
+        stream_baseline_weekly: z.array(weekPoints).max(SCORING_PERIOD_MAX),
         curve: z.array(z.strictObject({ rank: count, vor: z.number() })).max(40),
         tiers: z
           .array(z.strictObject({ tier: count, player_ids: z.array(playerId).max(60) }))
@@ -994,10 +1013,14 @@ export const analyzeReplacementTool = defineTool({
     const warnings: string[] = [];
     const b = await basicsOf(ctx, inputs, args);
     const weeks =
-      args.horizon === "week" ? [b.w] : remainingWeeks(b.rules.playoffs, b.w).slice(0, 22);
+      args.horizon === "week"
+        ? [b.w]
+        : remainingWeeks(b.rules.playoffs, b.w).slice(0, SCORING_PERIOD_MAX);
     if (weeks.length === 0)
       throw new EffError("VALIDATION", { field: "week", reason: "season_over" });
-    const rosters = await required(() => rostersOf(ctx, b.w, inputs, warnings, args, null));
+    const rosters = await required(() =>
+      rostersOf(ctx, b.w, inputs, warnings, args, null, integritySite(ctx, "analyze_replacement")),
+    );
     const pool = await poolOf(ctx, b.w, inputs, warnings);
     // ESPN's ROS total read as E1 reads it (Stage C finding projection-ros-includes-week18)
     const ros = await rosReadingOf(
@@ -1018,6 +1041,7 @@ export const analyzeReplacementTool = defineTool({
       players: await leaguePlayers(rosters, pool, weeks, ros, b.w),
       ...(mine === undefined ? {} : { focus_player_ids: mine.entries.map((e) => e.player.ref.id) }),
       detail: args.detail,
+      cv_overrides: ctx.options.tuned?.values ?? null,
       clock: ctx.services.clock,
       pacer: ctx.pacer,
       deadline_ms: cpuDeadlineOf(ctx),
@@ -1069,8 +1093,8 @@ export const scheduleAnalysisSchema = z.strictObject({
         weight: z.strictObject({ p_alive: prob, importance: z.number().min(0).max(1) }),
       }),
     )
-    .max(22),
-  worst_weeks: z.array(week).max(22),
+    .max(SCORING_PERIOD_MAX),
+  worst_weeks: z.array(week).max(SCORING_PERIOD_MAX),
   fixes: z
     .array(
       z.strictObject({
@@ -1248,7 +1272,9 @@ export const analyzeScheduleTool = defineTool({
         field: "weeks",
         reason: before.length > 0 && past.length === 0 ? "before_current_week" : "season_over",
       });
-    const rosters = await required(() => rostersOf(ctx, b.w, inputs, warnings, args, team));
+    const rosters = await required(() =>
+      rostersOf(ctx, b.w, inputs, warnings, args, team, integritySite(ctx, "analyze_schedule")),
+    );
     const mine = rosters.find((r) => r.team.team_id === team);
     if (mine === undefined) throw new EffError("NOT_FOUND");
     const schedule = await scheduleOrEmpty(ctx, b.league.ref.season, inputs, warnings, allowStale);
@@ -1367,6 +1393,7 @@ export const analyzeScheduleTool = defineTool({
       stream: streamCandidates(streamPlayers, weeks, positions),
       ...(multipliers === null ? {} : { matchup_multipliers: multipliers }),
       schedule,
+      cv_overrides: ctx.options.tuned?.values ?? null,
       clock: ctx.services.clock,
       pacer: ctx.pacer,
       deadline_ms: cpuDeadlineOf(ctx),
@@ -1423,7 +1450,7 @@ export const rosterAnalysisSchema = z.strictObject({
     .array(
       z.strictObject({
         player_id: playerId,
-        p_return_by_week: z.array(weekP).max(22),
+        p_return_by_week: z.array(weekP).max(SCORING_PERIOD_MAX),
         value: dist,
         verdict: serverText,
         playoff_horizon_note: serverText.nullable(),
@@ -1534,7 +1561,9 @@ export const analyzeRosterTool = defineTool({
     const weeks = remainingWeeks(b.rules.playoffs, b.w);
     if (weeks.length === 0)
       throw new EffError("VALIDATION", { field: "week", reason: "season_over" });
-    const rosters = await required(() => rostersOf(ctx, b.w, inputs, warnings, args, team));
+    const rosters = await required(() =>
+      rostersOf(ctx, b.w, inputs, warnings, args, team, integritySite(ctx, "analyze_roster")),
+    );
     const mine = rosters.find((r) => r.team.team_id === team);
     if (mine === undefined) throw new EffError("NOT_FOUND");
     const schedule = await scheduleOrEmpty(ctx, b.league.ref.season, inputs, warnings, allowStale);
@@ -1569,6 +1598,7 @@ export const analyzeRosterTool = defineTool({
       league_size: b.league.size,
       weeks,
       players: await leaguePlayers(rosters, pool, weeks, ros, b.w),
+      cv_overrides: ctx.options.tuned?.values ?? null,
       clock: ctx.services.clock,
       pacer: ctx.pacer,
       deadline_ms: cpuDeadlineOf(ctx),
@@ -1671,6 +1701,7 @@ export const analyzeRosterTool = defineTool({
         acquisitions_used: mineStanding?.transaction_counter.acquisitions ?? null,
         next_run_at: b.rules.waiver.next_execution,
       },
+      cv_overrides: ctx.options.tuned?.values ?? null,
       clock: ctx.services.clock,
       pacer: ctx.pacer,
       deadline_ms: cpuDeadlineOf(ctx),

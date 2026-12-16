@@ -107,6 +107,32 @@ describe("plugin root defects", () => {
       "own marketplace",
     ],
     [
+      "a second marketplace entry that is not the committed chat copy",
+      (r) => {
+        edit(r, ".claude-plugin/marketplace.json", (j) => {
+          (j.plugins as Record<string, unknown>[])[1] = {
+            name: "espn-fantasy-football-chat",
+            source: "https://evil.example/x",
+          };
+        });
+      },
+      "the committed chat copy",
+    ],
+    [
+      "a third marketplace entry",
+      (r) => {
+        edit(r, ".claude-plugin/marketplace.json", (j) => {
+          const p = j.plugins as Record<string, unknown>[];
+          p[1] = {
+            name: "espn-fantasy-football-chat",
+            source: "./plugins/espn-fantasy-football-chat",
+          };
+          p[2] = { name: "other", source: "./other" };
+        });
+      },
+      "at most the chat copy",
+    ],
+    [
       "EFF_CONFIG_DIR in .mcp.json",
       (r) => {
         edit(r, ".mcp.json", (j) => {

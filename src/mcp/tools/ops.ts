@@ -28,7 +28,6 @@ import { CHECK_IDS, type CheckRow } from "../../domain/league/types.js";
 import {
   NO_WRITES,
   WRITE_GATE_FAILING_THIS_BUILD,
-  createUpstreamBudget,
   type CheckAuthData,
   type StatusData,
 } from "../../providers/platform.js";
@@ -37,7 +36,14 @@ import { EffError, SERVER_HINTS } from "../errors.js";
 import { defineTool, type ToolContext } from "../define.js";
 import type { DatasetRefusalCode, DriftView, McpServerOptions } from "../services.js";
 import { TOOL_CONTRACT } from "../contract.js";
-import { clockWeek, isTeamUnitIdentity, leagueRef, ttlContextOf, turn } from "./common.js";
+import {
+  cachedOnly,
+  clockWeek,
+  isTeamUnitIdentity,
+  leagueRef,
+  ttlContextOf,
+  turn,
+} from "./common.js";
 import { ageSeconds, count, iso, isoNull } from "./schemas.js";
 
 /**
@@ -526,18 +532,6 @@ function sourceStatus(
     rows: current.rows,
     last_error: lastError,
   };
-}
-
-/** A read answered only from cache (a zero-request budget): null on a miss or any failure. */
-async function cachedOnly<T>(
-  ctx: ToolContext,
-  read: (budget: ReturnType<typeof createUpstreamBudget>) => Promise<T>,
-): Promise<T | null> {
-  try {
-    return await read(createUpstreamBudget(ctx.requestId, ctx.nowMs, 0));
-  } catch {
-    return null;
-  }
 }
 
 /** The G1 snapshot (also espn-ff://status). Zero ESPN requests by construction. */

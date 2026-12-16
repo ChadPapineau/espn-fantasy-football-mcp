@@ -355,14 +355,72 @@ describe("nextWaiverRun", () => {
     });
   });
   it("then the ET fallback: the next Thursday/Sunday at 12:00 ET, DST-aware", () => {
-    expect(nextWaiverRun(a, at("2026-10-08T16:00:00Z"))).toEqual({
+    const noLast = { ...a, last_execution: null };
+    expect(nextWaiverRun(noLast, at("2026-10-08T16:00:00Z"))).toEqual({
       at: "2026-10-11T16:00:00.000Z",
       basis: "process_days_et",
     });
-    expect(nextWaiverRun(a, at("2026-11-02T00:00:00Z"))).toEqual({
+    expect(nextWaiverRun(noLast, at("2026-11-02T00:00:00Z"))).toEqual({
       at: "2026-11-05T17:00:00.000Z",
       basis: "process_days_et",
     }); // EST
+  });
+  describe("the 2026-12-09 miss: process_hour 11 read as ET said 16:00Z, the run was 08:00Z", () => {
+    const base = {
+      ...a,
+      next_execution: null,
+      process_days: ["TUESDAY", "WEDNESDAY", "FRIDAY"],
+      process_hour: 11,
+      last_execution: "2026-12-08T08:23:56.000Z",
+    };
+    it("the earliest future player waiver date wins over the cadence and the hour", () => {
+      const now = at("2026-12-08T20:00:00Z");
+      expect(
+        nextWaiverRun(base, now, {
+          pool_dates_ms: [
+            at("2026-12-09T08:00:00Z"),
+            at("2026-12-10T08:00:00Z"),
+            at("2026-12-01T08:00:00Z"),
+          ],
+        }),
+      ).toEqual({ at: "2026-12-09T08:00:00.000Z", basis: "player_waiver_date" });
+    });
+    it("a stated future next_execution still beats a player date", () => {
+      const r = nextWaiverRun(
+        { ...base, next_execution: "2026-12-09T08:00:00.000Z" },
+        at("2026-12-08T20:00:00Z"),
+        { pool_dates_ms: [at("2026-12-09T09:00:00Z")] },
+      );
+      expect(r.basis).toBe("status");
+    });
+    it("without player dates, the last run's ET hour on the next process day (not process_hour)", () => {
+      expect(nextWaiverRun(base, at("2026-12-08T20:00:00Z"))).toEqual({
+        at: "2026-12-09T08:00:00.000Z",
+        basis: "last_execution_time",
+      });
+    });
+    it("the last run's hour follows ET across DST (3 AM ET in summer is 07:00Z)", () => {
+      expect(
+        nextWaiverRun(
+          { ...base, last_execution: "2026-08-04T07:20:00.000Z" },
+          at("2026-08-04T12:00:00Z"),
+        ),
+      ).toEqual({ at: "2026-08-05T07:00:00.000Z", basis: "last_execution_time" });
+    });
+    it("a stale last run (over 14 days) or none falls back to process_hour as ET, labelled so", () => {
+      const now = at("2026-12-08T20:00:00Z");
+      for (const last of [null, "2026-11-01T08:00:00.000Z"])
+        expect(nextWaiverRun({ ...base, last_execution: last }, now)).toEqual({
+          at: "2026-12-09T16:00:00.000Z",
+          basis: "process_days_et",
+        });
+    });
+    it("ignores past or non-finite player dates", () => {
+      const now = at("2026-12-08T20:00:00Z");
+      expect(
+        nextWaiverRun(base, now, { pool_dates_ms: [at("2026-12-08T08:00:00Z"), Number.NaN] }).basis,
+      ).toBe("last_execution_time");
+    });
   });
   it("unknown without a status instant, process days or hour", () => {
     expect(nextWaiverRun(buildLeagueRules(recordedSettings("league-c")).waiver, 0)).toEqual({

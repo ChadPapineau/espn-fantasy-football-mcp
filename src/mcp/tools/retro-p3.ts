@@ -8,6 +8,9 @@
 // game is final (claimOutcome: played from the box score, else the snap counts; a role claim from
 // the snap shares around it, one week later). Reads only; the writes (proposal set, claim outcomes)
 // are the caller's, best-effort. Third-party values are numbers here — no text is read. New here.
+// Roadmap C17 Stage A: each player forecast also carries the stored P(active), whether he played, the
+// serving model and a C12 week's shape P(active) (the position-CV fit's inputs; no new read). Stage
+// B: ESPN's comparator Dist takes a human-applied `position_cv.<POS>` (none: the shipped CV).
 import { espnNumbersOf, preWeekSnapshot } from "../../domain/analytics/calibration/espn.js";
 import { positionCv } from "../../domain/analytics/index.js";
 import { gammaDist, normalCdf, sigmaOf } from "../../domain/analytics/math.js";
@@ -40,7 +43,7 @@ import type { NflTeam } from "../../config/schema.js";
 import type { InputStamp } from "../envelope.js";
 import { beforeSideEffect, type ToolContext } from "../define.js";
 import { leagueRef, optionalDataset, turn } from "./common.js";
-import { SERVED_DIST_KEY } from "./projection-v2.js";
+import { ESPN_ZERO_TRACE_KEY, SERVED_DIST_KEY } from "./projection-v2.js";
 
 /** Weeks of box scores the attribution reads (the re-fit window ends at the scored week). */
 export const ATTRIBUTION_WINDOW_WEEKS = 8;
@@ -213,6 +216,17 @@ export function servedDistOf(stored: Pick<StoredProjection, "trace">): Dist | nu
   return d as unknown as Dist;
 }
 
+/**
+ * The P(active) a C12-overridden week's spread used (the trace's ESPN_ZERO_TRACE_KEY entry), or null
+ * (roadmap C17: the position-CV fit's shape probability for that row).
+ */
+export function espnZeroPOf(stored: Pick<StoredProjection, "trace">): number | null {
+  const raw: unknown = stored.trace?.[ESPN_ZERO_TRACE_KEY];
+  if (typeof raw !== "object" || raw === null) return null;
+  const p = (raw as Record<string, unknown>).p;
+  return isNum(p) && p > 0 && p <= 1 ? p : null;
+}
+
 /** What E13 scores beyond the logged calls: the projections and probabilities it served. */
 export interface RetroForecasts {
   readonly player_forecasts: PlayerForecast[];
@@ -304,10 +318,19 @@ export async function retroForecasts(
                   ? null
                   : gammaDist(
                       espnMean,
-                      positionCv(e.player.position, e.player.position_id, settings),
+                      positionCv(
+                        e.player.position,
+                        e.player.position_id,
+                        settings,
+                        ctx.options.tuned?.values ?? null,
+                      ),
                       "position_cv",
                     ),
               outcome,
+              p_active: stored.p_active ?? null,
+              active: playedFromEspn(e.actual?.raw ?? null),
+              model_version: stored.model_version,
+              espn_zero_p: espnZeroPOf(stored),
             });
           }
           if (stored.p_active !== undefined && stored.p_active !== null)

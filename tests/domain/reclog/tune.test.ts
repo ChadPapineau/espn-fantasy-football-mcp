@@ -140,7 +140,8 @@ function weightRows(n: number, modelTruth: boolean, seed = 4): PlayerWeekAttribu
 
 describe("the registry", () => {
   it("names satisfy the wire grammar (≤ 40 chars), bounds are ordered, every fit is known", () => {
-    expect(TUNABLE_PARAMETERS).toHaveLength(14);
+    // 14 attribution fits + roadmap C17's five position_cv entries
+    expect(TUNABLE_PARAMETERS).toHaveLength(19);
     const names = new Set<string>();
     for (const p of TUNABLE_PARAMETERS) {
       expect(p.name).toMatch(PARAMETER_NAME_RE);
@@ -415,7 +416,10 @@ describe("the proposal set", () => {
   });
 
   it("evaluates every registry parameter in order and hashes its proposals", () => {
-    expect(set.evaluated.map((e) => e.parameter)).toEqual(TUNABLE_PARAMETERS.map((p) => p.name));
+    // position_cv (C17) is fitted from the scored forecasts by mergeDispersion, never here
+    expect(set.evaluated.map((e) => e.parameter)).toEqual(
+      TUNABLE_PARAMETERS.filter((p) => p.fit !== "position_cv").map((p) => p.name),
+    );
     expect(set.proposals.map((p) => p.parameter)).toEqual([
       "ewm_half_life_games",
       "shrink_k.yards_per_carry",

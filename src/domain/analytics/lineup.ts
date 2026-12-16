@@ -653,7 +653,7 @@ interface Change {
 const pointMass = (d: Dist): boolean => d.p10 === d.p90 && d.p10 === d.mean;
 
 /** A Dist that is a point mass at 0: a player who will not score this week (bye, ruled out). */
-const scoresZero = (d: Dist): boolean => d.mean === 0 && d.p10 === 0 && d.p90 === 0;
+export const scoresZero = (d: Dist): boolean => d.mean === 0 && d.p10 === 0 && d.p90 === 0;
 
 /** A swap into a seat that scores a known 0 now: an empty one, or one held by a player who will not score. */
 const freesZeroSeat = (pr: { readonly out: LineupPlayer | null }): boolean =>

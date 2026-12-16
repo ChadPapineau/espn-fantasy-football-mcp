@@ -10,6 +10,7 @@
 // (`ir-invalid`, `hidden-bench`, `ir-open`, `inj-ir-cleared`, the base).
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { sigmaOf } from "../../../src/domain/analytics/math.js";
 import { AnalyticsError, ROSTER_EMPTY_TEXT } from "../../../src/domain/analytics/errors.js";
 import {
   COLD_STREAMABILITY,
@@ -798,5 +799,41 @@ describe("the trade deadline is an instant, not a week (finding roster-audit-dea
       weeks: LATE_WEEKS,
     });
     expect((await analyzeRoster(legacy)).data.phase).toBe("late");
+  });
+});
+
+// Roadmap C17 Stage B (review finding: the droppables' ROS spread read the raw table): a
+// human-applied position_cv.<POS> reaches the droppables' ROS fallback; with none applied the data is
+// byte-identical to the shipped answer.
+describe("analyzeRoster cv_overrides (roadmap C17 Stage B)", () => {
+  it("none applied (absent, null, empty, unrelated, out of bounds): byte-identical data", async () => {
+    const base = JSON.stringify((await analyzeRoster(rq())).data);
+    for (const cv of [
+      null,
+      {},
+      { "shrink_k.yards_per_target": 50 },
+      { "position_cv.D/ST": 0.9 },
+      { "position_cv.WR": 0.1 },
+      { "position_cv.RB": "0.9" as unknown as number },
+    ])
+      expect(JSON.stringify((await analyzeRoster(rq({ cv_overrides: cv }))).data)).toBe(base);
+  });
+  it("position_cv.<POS> widens that position's droppable value_ros only", async () => {
+    const a = (await analyzeRoster(rq())).data.droppable;
+    const pos = new Map(roster().map((p) => [p.player_id, p.position]));
+    const target = pos.get(a[0]?.player_id ?? -1) ?? "RB";
+    const b = (await analyzeRoster(rq({ cv_overrides: { [`position_cv.${target}`]: 1.2 } }))).data
+      .droppable;
+    expect(b.map((d) => d.player_id)).toEqual(a.map((d) => d.player_id));
+    let widened = 0;
+    a.forEach((d, i) => {
+      const q = b[i];
+      expect(q?.value_ros.mean).toBe(d.value_ros.mean);
+      if (pos.get(d.player_id) === target) {
+        expect(sigmaOf(q?.value_ros ?? d.value_ros)).toBeGreaterThan(sigmaOf(d.value_ros));
+        widened += 1;
+      } else expect(q).toEqual(d);
+    });
+    expect(widened).toBeGreaterThan(0);
   });
 });

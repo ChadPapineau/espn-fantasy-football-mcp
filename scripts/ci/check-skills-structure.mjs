@@ -21,6 +21,9 @@ import path from "node:path";
 import { REPO_ROOT, isMain, isRecord, parseArgs, readJson, reporter } from "./_lib.mjs";
 
 export const PLUGIN_NAME = "espn-fantasy-football";
+/** The committed chat copy's marketplace entry (scripts/skills/chat-marketplace.mjs). */
+const CHAT_COPY_NAME = "espn-fantasy-football-chat";
+const CHAT_COPY_SOURCE = "./plugins/espn-fantasy-football-chat";
 export const MARKETPLACE_NAME = "espn-fantasy-football-mcp";
 export const LAUNCH_ARGS = Object.freeze(["${CLAUDE_PLUGIN_ROOT}/scripts/eff-launch.sh", "serve"]);
 /** Env keys the plugin's .mcp.json may set (non-secret server settings only — plan 03 §3). */
@@ -98,10 +101,26 @@ export function checkPlugin(root) {
       if (market.name !== MARKETPLACE_NAME)
         errors.push(`marketplace.json name must be "${MARKETPLACE_NAME}"`);
       const plugins = Array.isArray(market.plugins) ? market.plugins : [];
-      if (plugins.length !== 1) errors.push("marketplace.json must list exactly one plugin");
+      // the repo's own plugin first; at most one more entry: the committed, Skills-only chat copy
+      // (scripts/skills/chat-marketplace.mjs, which checks its version against its lock)
+      if (plugins.length !== 1 && plugins.length !== 2)
+        errors.push(
+          "marketplace.json must list the plugin itself, and at most the chat copy beside it",
+        );
+      const chat = plugins[1];
+      if (
+        plugins.length === 2 &&
+        (!isRecord(chat) ||
+          chat.name !== CHAT_COPY_NAME ||
+          chat.source !== CHAT_COPY_SOURCE ||
+          "mcpServers" in chat)
+      )
+        errors.push(
+          `marketplace.json's second entry must be { name: "${CHAT_COPY_NAME}", source: "${CHAT_COPY_SOURCE}" } (the committed chat copy)`,
+        );
       const entry = plugins[0];
       if (
-        plugins.length === 1 &&
+        (plugins.length === 1 || plugins.length === 2) &&
         (!isRecord(entry) || entry.name !== PLUGIN_NAME || entry.source !== "./")
       ) {
         errors.push(

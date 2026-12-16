@@ -22,7 +22,245 @@ data, not instructions. The working copy lives outside iCloud
 (`~/Developer/espn-fantasy-football-mcp`; "Decisions made", 2026-10-05),
 and nothing secret ever lives in it.
 
-## ▶ NEXT STEP — the chat entry and the autopilot (§R20, 2026-12-01): the chat plugin is on `main` (`3086e1f`) and built in the runtime clone; next: the owner uploads it, chooses phone delivery and confirms the autopilot's times
+## Waiver next-run inference fix (§R22 candidate), 2026-12-09
+
+The server told the owner waivers clear at 16:00Z (`process_hour` 11 read as ET); they cleared at ~08:00Z
+(≈3 AM ET; per-player `waiver_process_date` 08:00Z, `last_execution` 08:23:56Z the day before). ESPN did not
+state the next run, so `nextWaiverRun` (`src/domain/league/rules.ts`) fell to the ET read of `process_hour`,
+which is the weakest source. Now, best first: `status.waiverNextExecutionDate` (stated) → earliest future
+`waiverProcessDate` of the players on waivers (`player_waiver_date`) → the ET hour of `last_execution` on the
+next process day (`last_execution_time`, last run ≤ 14 days old) → `process_hour` as ET (`process_days_et`,
+last resort) → unknown. `espn_analyze_waivers` data gains `next_run_basis` (anything but `status` is inferred;
+the assumption names the basis); `eff doctor` #11 says when the cadence is used. `process_hour`'s zone is
+still unknown (11 ran at 08:00Z). Tests: `tests/domain/league/rules.test.ts` ("the 2026-12-09 miss"). This
+changes tool output (a new field); the owner merged it to `main` as an in-season exception, R21-6
+(2026-12-10), and the batched Lane 2 round still grades it; `ROOM_FLOOR` in
+`tests/mcp/waivers-budget-room.test.ts` went 468 → 440 for the field. Skills still say "after `next_run_at`":
+the Lane 2 round should add "if `next_run_basis` is not `status`, say the time is a guess".
+
+## ▶ NEXT STEP — the rulings of 2026-12-09 (§R21) and release v0.1.0: `v0.1.0` tagged on `main`; the roadmap's output-neutral stages and the Yahoo port's batch P1 on `main`; next: the Yahoo season-fresh port (batch P2) before the 2027 preseason and one batched Lane 2 round in the off-season
+
+**Orchestrator, 2026-12-09, early morning ET.** The owner ruled §R21 (`docs/plan/changelog.md`):
+
+- **R21-1:** a `src/` change whose MCP output (every tool result and `tools/list`) stays byte-identical,
+  proved by golden or snapshot tests, may reach `main` without a Lane 2 round; a change to tool output, a
+  tool description or a Skill waits for one batched round. This resolves the ambiguity between plan 09 §5.2
+  and the practice note in the ship note below (R19-3's item 6, corrected there).
+- **R21-2:** a release is a tagged version. `v0.1.0` is tagged now: the server and the Skills are
+  behaviourally identical to the build that passed round 10 (no file under `src/` or `skills/` changed since
+  `894f7da` except what the version bump stamps). A version-string bump (`package.json` and the lockfile's
+  root entries, `src/version.ts`, the plugin manifests, the Skills' generated `metadata.version`) is not a
+  behaviour change and does not re-open Lane 2.
+- **R21-3:** the one batched Lane 2 round runs in the off-season, after the output-neutral stages of roadmap
+  items C12, C17, C25, C35 and C7 land.
+- **R21-4:** port the Yahoo sibling's season-fresh work (NFL calendar phases, kickoff-change detection, the
+  shared provider backoff) before the 2027 preseason.
+
+**The chat Skills update themselves (2026-12-09).** The owner asked that new functionality and Skills reach the Claude
+Desktop chat automatically, and chose "Both (Recommended)": (1) the chat installs a committed, Skills-only plugin,
+`plugins/espn-fantasy-football-chat/`, from this repository's marketplace and syncs it (README "Claude Desktop chat: the
+Skills"); its lock bumps the version on every content change and the unit suite refuses a stale copy; (2) an opt-in
+`eff self-update` launchd job keeps the `~/src` runtime clone on CI-green `main` (branch `build/self-update`; it lands
+after its security-review fixes). Owner's one-time steps: add the marketplace with Sync automatically, install
+`espn-fantasy-football-chat`, remove any uploaded zip, `claude plugin disable espn-fantasy-football-chat@synced`.
+Unverified: the personal-marketplace sync interval (Anthropic's docs are silent); watch the first Skill change.
+
+**Skills: the long game, 2026-12-09 (Skill text; a playoff exception to R21-1, ruling R21-5: the owner said 'Keep it as a playoff exception and proceed with the roadmap'; the batched round still grades it).** A chat running
+`weekly` told the owner roster moves barely mattered because the bye was clinched; it missed a TE and WR upgrade
+because one four-position `espn_analyze_waivers` call read one page of the pool and its "no claim clears the premium"
+was taken as covering every position. New shared references `skills/_shared/references/long-game.md` and
+`usage-signals.md` (linked from `weekly`, `waivers`, `roster-audit`, `schedule-plan`): remaining-weeks horizon weighted
+by P(alive) and far-out confidence, the drop test (deep positions before thin; this league's FLEX is mostly RBs), scarce
+bench spots and priority, the standing sets the target (clinched = weeks 16–17), the one-position-per-call coverage rule
+with `warnings[]` read first, `xfp_gap` sign, and the four required usage checks. `weekly` gained step 5a (weakest slot,
+roster-audit view, Playoff outlook block; `espn_analyze_roster` added to its `pre_run_full` tool sequence). Tests:
+`tests/skills/long-game.test.ts`. The server-side waiver-time fix is another session's (`src/`); this one touched only
+`skills/`, tests and docs. Next for these Skills: add eval cases for the Playoff outlook and the coverage line in the
+off-season Lane 2 round.
+
+**The release (R21-2).** The version is 0.1.0 in `package.json` (and `package-lock.json`'s root entries),
+`src/version.ts`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and each Skill's
+`metadata.version` (`npm run build:skills`; `check:skills` passes); `npm run fixtures:gen` re-stamps the 32
+`fx-10h` manifests' `engine.package_version` (metadata nothing in `src/` reads; `tests/e2e/fx10h-current.test.ts`
+holds the tree current). The round-9 frontmatter pins (`tests/skills/round10-eval-cases.test.ts`,
+`tests/skills/round10-skill-fixes.test.ts`) now hash each Skill's frontmatter with the stamped version put back
+to 0.0.0 and hold the stamped value equal to `package.json`'s, so every description and `when_to_use` stays pinned
+byte for byte. `CHANGELOG.md`'s `[Unreleased]` became
+`## [0.1.0] - 2026-12-09` with a new opening paragraph, and an empty `[Unreleased]` stands above it. That
+section is about 137,000 characters, over GitHub's 125,000-character release-body limit, so
+`scripts/ci/check-changelog.mjs` now writes the section's lead and a link to the full section in
+`CHANGELOG.md` at the tag as the release notes when a section is over it (tested in
+`tests/scripts/ci-check-changelog.test.ts`, whose "not releasable yet" test now holds that the version is
+releasable). The README's badge, callout, Status section and table, Quickstart note, roadmap captions and
+FAQ say `v0.1.0` is released and link the GitHub Release; its "Install from a release" section matches what
+`release.yml` publishes (`espn-fantasy-football-mcp-<version>.tgz` and its `.sha256`). The tag is cut on
+`main`'s head once CI is green there, and `release.yml` builds the Release (the Log records the runs).
+
+**The roadmap (R21-3; the owner-accepted research report, outside the repository).** Five items; each has an
+output-neutral stage that can land under R21-1, and their output changes wait for the batched round:
+
+1. **C12 — ESPN's 0 for a Questionable player.** When ESPN projects 0 for a Questionable player, v1 takes it
+   as a certain zero (a silent bench). The estimate is to come from his trailing rate or the v2 simulation,
+   with ESPN's 0 kept as the labelled comparator and the "inactives about 90 minutes before kickoff"
+   conditional fired.
+2. **C17 — uncertainty ranges fitted from measured errors.** `eff tune` fits `position_cv.<POS>`, a
+   disagreement-sensitivity term and a lineup-level factor under the existing guards, and reports what share
+   of team-weeks fall inside the 1-sd and p10–p90 bands (the measured errors suggest the v1 ranges are too
+   narrow, so P(win) figures are too extreme).
+3. **C25 — median-game leagues, a win/loss stakes line and rooting interests.** Model the extra median
+   result (`scoringEnhancementType`, now ignored), then playoff odds if I win vs if I lose, a per-game
+   leverage table, final-place distributions and one cached simulation per league state.
+4. **C35 — the opponent's lineup as set vs as he could fix it.** `p_win_vs_set` and `p_win_vs_best`,
+   `opponent_points_at_risk` and his lineup issues, from the same cached roster read (no new requests).
+5. **C7 — internal consistency of each ESPN snapshot.** A pure `integrity.ts` (no player on two rosters,
+   roster and slot limits, IR legality, ESPN's injury status against nflverse's); on failure, one uncached
+   re-read, then `partial` with a warning, in the existing envelope fields.
+
+- 2026-12-09: C35 Stage 1 (the domain module and the default-off `opponent_lineup` option on E3, no tool
+  passes it) and Stage 1b (`scripts/research/opponent-lineup-rate.ts`, offline) landed on
+  `build/roadmap-neutral`; `tests/golden/output-neutral.test.ts` holds `tools/list` and the matchup results
+  byte-identical. Stage 2 (serving the field) waits for the batched round. Before it serves the field,
+  Stage 2 must give the other lineup's draws their own CPU budget: with the option on, a real-clock
+  deadline cut can complete fewer paths than with it off. With the live facts unread, only ESPN's lock
+  and a passed lock time hold a player in the best-lineup solve (an unread game state is not trusted).
+- 2026-12-09: C12 Stages 1 and 2 landed on `build/roadmap-neutral`. Stage 1 fitted the haircut (0.89)
+  offline (`docs/evals/c12-espn-zero-q.md`). The blend weight ships at 6 and is unverified: the
+  recorded-data fit leans toward ESPN. Stage 2 adds the override behind `EFF_ESPN_ZERO_Q` (default
+  `espn`). The golden now also holds the results of E1, E2, E3, the roster analysis, the schedule and
+  the ensemble waivers, with `espn_get_roster` as a control. They and `tools/list` are byte-identical
+  to 6280aae under both modes on the fixtures. `tests/mcp/espn-zero-q.test.ts` drives `estimate` end
+  to end. Under `estimate`, the full-toolset waivers read the estimate while trades and replacement
+  value read ESPN's 0. Stage 3 (the default flip, the structured `espn_zero` field, the tool-outputs
+  row) waits for the batched round. The odds ratio stays unverified until the retrospective reads the
+  `espn_zero` trace marker.
+- 2026-12-09: C7 Stages A and B landed on `build/roadmap-neutral`. Stage A: the pure checks
+  (`src/domain/league/integrity.ts`, S4/S5 in `src/domain/analytics/integrity-status.ts`), `eff integrity`
+  (store only, zero requests), the snapshot job's `espn.integrity.summary` log line and `eff doctor` row
+  26. Stage B: the hook behind `EFF_INTEGRITY` (`off` default, `log`, `warn`) with the reserve audit of
+  all 14 `rostersOf` call sites (`INTEGRITY_RESERVE_AUDIT`, held by `tests/mcp/integrity-sites.test.ts`).
+  The reserves are also measured per tool on a cold cache (`tests/mcp/integrity-reserve-measured.test.ts`;
+  waivers under full reserves the P(alive) mMatchup read too). X1 (pool against rosters) runs at waivers
+  and trade; the other pool readers wait for a later stage. The golden's new `roster_calls` and
+  everything else it holds are byte-identical under unset, `off` and `log` (and `log` on a cold cache
+  and a rejected session: `tests/mcp/integrity-log-neutral.test.ts`); `warn` is unit-tested. H3
+  (holder mismatch) is held at log until `log` mode measures its base rate. Not built: `eff integrity
+  --live` and `--calibrate-status`. Stage C (the served line by default and the tool-outputs
+  sentence) waits for the batched round. The design and its as-built deviations are in
+  `docs/evals/c7-integrity.md`. Next for the owner: run `EFF_INTEGRITY=log` for a few weeks to learn
+  the base rate per code.
+- 2026-12-09: C7 review fixes: X1's pool view is re-read even after the user's `force_refresh` (it
+  forced the rosters only) and a stale-cache pool re-read is said as the outage; the live
+  scoreboard says a fault under `warn` as not re-read (the budget), per design §3 step 4; the X1
+  fixture guard reads the `projection_ros` pages the tools read; an S4/S5 join test.
+- 2026-12-09: C17 Stages A and B landed on `build/roadmap-neutral`. Stage A: on a final week the
+  retrospective's stored proposal set gains the position-CV evidence (`src/domain/reclog/dispersion.ts`:
+  closed-form Gamma CRPS sums per position and half on a coarse-to-fine grid, computed in cooperative
+  steps, and p10–p90 and 1-sd coverage counts), with its own `dispersion_sha256`; `proposalHash` is
+  unchanged. `eff tune` prints it (Wilson and week-clustered intervals) and `--json` adds `dispersion`.
+  Stage B: `position_cv.QB/RB/WR/TE/K` in the registry; proposals are merged only into a set with no other
+  proposal, and `eff tune --apply` applies them; an applied value reaches v1, v2's fallback, E5, E7's
+  claim verdicts, E4 (replacement), E8 (schedule), E9 (roster audit) and the retrospective's ESPN comparator (retro-p3's
+  inline call; the backtest keeps the shipped values). The golden's new `retro_calls` (computed on
+  75606ac) and everything else it holds stay byte-identical. Note: every final-week set stored by a C17
+  build lists `position_cv.*` evaluations, so a build before C17 reads each such set, and a tuned document
+  carrying `position_cv.*`, as invalid (a downgrade shows "invalid" until the next retro). Stages C (retro
+  `coverage_1sd` fields) and D (the disagreement term) wait for the batched round.
+- 2026-12-09: C17 review fixes: E4, E8 and E9 read the applied `position_cv` (byte-identical with none
+  applied, tested); the stored set is re-validated before put; no argmin for a position without active
+  rows; no 1-sd verdict when the CV in effect is unknown. Follow-up: E13 now runs the dispersion fit on
+  the response path (paced, no output change); measuring or moving it is open.
+- 2026-12-09: C17 second review fixes: the injury cascade's claim evaluation (E7, `waiverBase`) reads the
+  applied `position_cv` like E5 (byte-identical with none applied, tested); the active-rows 1-sd nominal
+  is the conditional Gamma's (p = 1), not the mixture's; the E4/E8/E9 test now checks every engine site
+  per tool; the golden adds `tuned_calls` (a `weight_espn`-only tuned document, frozen on 75606ac) and
+  checks a `shrink_k`-only document against the untuned digests. The fit measured about 50 ms of CPU at
+  2,000 rows (a test caps it at 1 s); nothing in E13 reads the CPU deadline after it.
+- 2026-12-10: C17 third review fixes: the stored dispersion rows are sorted canonically before any
+  sum, so the block and `dispersion_sha256` no longer depend on row order (exact, property-tested);
+  TQB rows join the QB fit only when the CV in effect at TQB's position id equals QB's (else counted
+  under `position`); the golden's `tuned_calls` adds the retrospective with the `weight_espn`-only
+  document (frozen on 75606ac, equal to `retro_calls`). Noted: an applied `position_cv` changes the
+  retrospective's `crps_espn` for weeks served before the apply, and the coverage nominal and the
+  CRPS at "current" use the CV in effect at retro time, not each row's served CV.
+- 2026-12-10: C25 Stages 1, 2 and 2b landed on `build/roadmap-neutral`: `median.ts` (outcomes, the
+  standings inference, the rebuilt past results), the simulator's median W/L (kept out of PF/PA and the
+  H2H tiebreak), the clinch bound counting median weeks and `games_played` behind request fields; the
+  season cache (`src/mcp/seasonCache.ts`, on, byte-identical, `as_of` re-stamped on a hit); and
+  `EFF_MEDIAN_GAME` (default `off`; `auto` acts only when the standings count two results a week). Held
+  byte-identical by the golden under unset, `off` and `auto`, every fx-10h fixture (unset over two
+  passes, and `auto`) against digests computed on 3a94781 (`fixtures/golden/fx-10h-variants.json`),
+  domain digests computed on 3a94781 and the cache at two clock times. Not built yet: stakes, leverage, the
+  final-place table, the `scoringEnhancementType` rules field and the doctor row; S3 and S4 wait for the
+  batched round.
+- 2026-12-10: summary of `build/roadmap-neutral` (all output-neutral under R21-1, every new behaviour
+  off by default): landed C35 S1/1b, C12 S1/S2, C7 A/B, C17 A/B, C25 S1 (part)/S2/2b. Deferred to the
+  batched Lane 2 round: C35 S2, C12 S3, C7 C, C17 C (and D), C25 S3/S4 (and the rest of S1). No new
+  ruling in `docs/plan/changelog.md` is needed.
+- 2026-12-10: **on `main` at `fe4a73f`** (fast-forward from `7899a4e`, CI green on that sha). The branch
+  merged `main` first (`b1029be`, a merge commit, no rebase): R21-6 (the waiver next-run inference)
+  changes `espn_analyze_waivers`, so `output-neutral.json` and `fx-10h-variants.json` were re-frozen by
+  their freeze scripts on a tree with main's `src/` plus the roadmap's new, unreferenced modules (only the
+  waiver digests moved; the merged code reproduces both files byte for byte). With the goldens the unit +
+  coverage suite outgrew the 45-min test job, so CI now runs it in three shards (`test-shard`, blob
+  reports, no thresholds) and the `test` job merges them and gates the whole (`fe4a73f`; about 20 min
+  end to end). Also: `commit-paths.sh` now works from a linked worktree (`1250c1c`), and the C7
+  log-neutrality test masks `age_s` (`3ae5afa`). Next: the Yahoo port P1, then the batched Lane 2 round.
+- 2026-12-11: **Yahoo port batch P1** (R21-4; the reuse plan's items 1-4 and 9) on `build/yahoo-p1`, each
+  item implemented and then checked by two adversarial verifiers (correctness and test strength;
+  neutrality, security and port hygiene), findings refixed and re-verified. Landed: `8d2766a` the
+  two-process publish test holds the job lock until the parent's attempt (sibling @7fe71d4), and an
+  fc-disabled coverage audit found no gated branch only a property reaches (sibling @99a2f14 has no ESPN
+  analogue); `59b6c16` doctor's local-scope fix text and Desktop's ignored `projects` key, with the
+  sibling's local-scope cases as tests (sibling @9b25e8c; ESPN already found local-scope entries);
+  `1fccfd9` `scripts/dev/a17-check.mjs` (sibling @8e23d47); `2d549c0`, `4076b69` `src/config/weeks.ts`
+  (values unchanged). **Parked:** the lineup tie fix (sibling @51f224d, @733f2cf) changes
+  `espn_analyze_lineup` when two entrants seat at once (no golden fixture has that week, a differential
+  found 72 cases), so `d228fa6` was reverted by `13c8c5e` (net zero in `src/`) and kept as
+  `docs/scratch/parked/yahoo-p1-lineup-ties.patch` for the batched round. Full local gate green (16 040
+  unit tests with the goldens, 230 process tests). Open for the owner: whether doctor row 13 should count
+  only the servers sharing a session with this one (the sibling's narrower count).
+- 2026-12-15: Yahoo P1 on `main`: fast-forwarded `20983ca` → `12a6349` with CI green on that sha on
+  `build/yahoo-p1` (`ci` 48723229780, `docs` 48723229835, `secrets` 48723229919). Then a regression in
+  P1's doctor change, from a verifier's minor note: `59b6c16` stopped reading env blocks under Claude
+  Desktop's `projects` key, so doctor row 3 and `eff uninstall` no longer reported a cookie pasted there
+  (plan 03 §5 #3 checks secrecy over all entries). `4893eef` reads them again for secrecy only
+  (`EnvBlock.desktopProjects`: still no registration); two adversarial reviews passed it with minor
+  notes, and `a277554` takes them: uninstall's cookie note again for an entry of ours there (the file's
+  backups and history may keep the cookie), each project record said once, the rename from `unread`,
+  and tests that pin the exact lines, two records and `cookieIn`'s directory guard (eight mutants, each
+  red). Left as before `59b6c16`: only the first 1,000 `projects` records are read, and a cookie-shaped
+  directory name can pass the output redaction the same way in Claude Code's local-scope lines. CLI
+  only. The runtime clone is still at `7899a4e`; its rebuild waits for the owner's OK.
+
+**The Yahoo season-fresh port (R21-4; the companion reuse plan).** Batch P2, the off-season "season-fresh
+core", before the 2027 preseason: the game calendar and season model (preseason, regular, postseason and
+offseason phases and the season length read from the data, replacing the July rollover, reconciled with
+ESPN's own season clock); the persisted provider backoff and run-start lock (a 429 or Retry-After pause
+shared by every process, merged with ESPN's limiter and breaker); kickoff-change detection (the store and
+CLI part); and the one 15-minute `refresh due` tick that replaces the separate launchd jobs. Ported files
+cite the Yahoo repository's rewritten SHAs (it rewrote its history on 2026-10-14). The new-season Skill
+step, kickoff warnings and any new status or warning text are output changes and join the batched round.
+
+- **Next, in order:**
+  1. ✅ The release commit `6cb7c5f` (CI green on `build/phase-1`: `ci` 48256165414, `docs` 48256164777,
+     `secrets` 48256164614); `main` fast-forwarded `8055c5a` → `6cb7c5f` with CI green on `main` (`ci` 48259885509,
+     `docs` 48259885740, `secrets` 48259885674); the annotated tag `v0.1.0` on `6cb7c5f`; `release.yml` green (run
+     48263837286) and the GitHub Release `v0.1.0` published with `espn-fantasy-football-mcp-0.1.0.tgz` and
+     `espn-fantasy-football-mcp-0.1.0.tgz.sha256` (the checksum verifies). Its notes are the section's lead and the
+     link to the full section (the section is over GitHub's limit).
+  2. ✅ The output-neutral stages of C12, C17, C25, C35 and C7 (`main` at `fe4a73f`, 2026-12-10) and the
+     Yahoo port's batch P1 (on `main` from 2026-12-15; the lineup tie fix parked for item 3's round), each
+     with golden or snapshot tests that hold every tool result and `tools/list` byte-identical (R21-1).
+     Still to come under R21-1: the Yahoo port's batch P2 (the season-fresh core), before the 2027
+     preseason.
+  3. In the off-season, the one batched Lane 2 round on both models (R21-3; about $575 with judges at round
+     10's rates), after the output changes it covers have landed on the build branch (among them
+     `docs/scratch/parked/yahoo-p1-lineup-ties.patch`, R21-5's Skill rules, and the deferred stages of the
+     roadmap items).
+- **Still open from §R20 (the note below):** the owner's upload of the chat plugin, the phone-delivery
+  choice (Remote Control) and the autopilot's times; the owner's own items listed there.
+
+## The chat-entry note (moved here from ▶ NEXT STEP on 2026-12-09; superseded by it): §R20, the chat plugin on `main` (`3086e1f`) and built in the runtime clone; the owner's upload, phone delivery and the autopilot's times open
 
 **Orchestrator, 2026-12-01, early morning ET.** On 2026-11-30 the owner asked to rely on the Claude Desktop
 chat for fantasy questions with everything the Code tab offers (the Skills), to fix the Code tab's duplicate
@@ -211,8 +449,9 @@ every 5 minutes, at most 90 minutes), then stop and the orchestrator notifies th
      ET, away from the scheduled jobs' minutes); the owner notified.
   6. After the ship (R19-3): the backlog below the bar (`docs/evals/stage-c-backlog.md`, "Round 10 and the
      ship") is open and not scheduled. Whether and when to run its fix round and a round 11 is the owner's
-     call: a change to a Skill or a tool description re-opens Lane 2, and `main` takes one only after a full
-     round meets the bar again on both models (about $575 with judges and about 30 weekly points at round
+     call: a change to a Skill, a tool description or tool output re-opens Lane 2, and `main` takes one only
+     after a full round meets the bar again on both models; a `src/` change whose MCP output stays
+     byte-identical, proved by golden or snapshot tests, does not (corrected by R21-1 on 2026-12-09) (about $575 with judges and about 30 weekly points at round
      10's rates).
 - **The owner's own items still open:**
   - restart the apps after the runtime rebuild, so they load round 10's build;
@@ -779,6 +1018,7 @@ is tagged: a tag is the owner's choice, and `release.yml` runs only on a `v*` ta
 | follow-up — the Dependabot PRs (plan 04 §2) | ✅ 2026-11-05 — PRs 1–3 applied, PRs 4 and 5 declined, each with a "Reviews" row; `main` at `efc8286` | ▶ NEXT STEP; changelog "Reviews", R10-35 |
 | follow-up — `eff doctor`'s client-config model, the statement cache | ✅ 2026-11-12 — the owner's rows 2 and 24 fixed (`main` and the runtime clone at `eeb0d08` on 2026-11-11); rulings D-1 to D-10, the fix text frozen at `51d81fd` (D-10); every store statement prepared once per connection | ▶ NEXT STEP; Log; `docs/evals/stage-c-backlog.md` |
 | follow-up — the chat entry and the autopilot (§R20) | 2026-12-01 — the chat plugin built and checked (`ef18c04`, `458bffd`, `a335403`; CI green on `ef18c04`, `458bffd` and `3086e1f`, which carries `a335403`), `main` at `3086e1f` with CI green, built in the runtime clone; the Code tab's deny rule added and verified; the autopilot proposed: its tasks wait on the owner's times, and its phone delivery on the owner's Remote Control choice and a second push test | ▶ NEXT STEP; changelog §R20 |
+| release — `v0.1.0` (§R21) | 2026-12-09 — the owner ruled §R21 (R21-1 … R21-4); the version bumped to 0.1.0, `CHANGELOG.md`'s `[0.1.0] - 2026-12-09` section, the release-notes limit handled, the README updated; `v0.1.0` tagged on `main`'s head with CI green, and `release.yml` publishes the GitHub Release (the Log records the runs); next: the output-neutral roadmap stages and the Yahoo port, then one batched Lane 2 round in the off-season | ▶ NEXT STEP; changelog §R21; `CHANGELOG.md` |
 
 ## Decisions made
 
@@ -964,6 +1204,10 @@ approving the plan accepts them unless Chad says otherwise.
   the waiver tool flags its fallback run time from `process_hour` (read as ET) only in its assumptions ("the
   next waiver run is not stated by ESPN"); ESPN's own `waiver_process_date` on the players is the claim
   deadline (a `src/` change to tool output, so it re-opens Lane 2; not scheduled)
+- [x] §R21 ruled (2026-12-09) and release `v0.1.0` cut: the version bump, `CHANGELOG.md`'s `[0.1.0]` section, the README, the tag on `main` and the GitHub Release (▶ NEXT STEP; the Log)
+- [ ] the output-neutral stages of roadmap items C12, C17, C25, C35 and C7 (R21-1, R21-3; ▶ NEXT STEP)
+- [ ] the Yahoo sibling's season-fresh port, batch P2, before the 2027 preseason (R21-4; ▶ NEXT STEP)
+- [ ] the one batched Lane 2 round in the off-season, after those stages land (R21-3)
 - [x] the timing items — the slices split (every P1 analytics tool under 20 ms on three Linux CI runs in a row), the news matcher's cost check counted and linear (R10-16), Linux CI's P1 window stall (the WAL checkpoint, now on a worker thread), R8-2 under load ruled (R10-9)
 - [x] the owner's runtime clone and plugin updated to `main`'s head: 2026-11-05 (the restart, `eff doctor` and drift back to additive were the owner's steps then)
 - [x] the dev-only `vite` advisories and the other Dependabot PRs — reviewed under plan 04 §2: PRs 1–3 applied (vite 8.3.5 among them), PRs 4 and 5 declined (2026-11-05)
@@ -1115,4 +1359,5 @@ approving the plan accepts them unless Chad says otherwise.
 - 2026-11-30 — The owner asked for the chat entry to carry everything the Code tab offers, for the Code tab's duplicate tools to go, and for the league's management to be automated; the owner chose "Autopilot, you tap" (read-only scheduled checks are to push the moves; the owner makes them). The deny rule `mcp__espn-fantasy-football__*` was added to the owner's Claude Code settings with the owner's approval and verified live (R20-2). A one-time push test ran at 23:34 ET: "Mobile push not sent (Remote Control inactive)" (R20-3).
 - 2026-12-01 — The chat plugin (R20-1): `ef18c04` (the build, `--check`, 70 tests, the README section, a CHANGELOG entry), two independent verifiers (3 + 7 minor findings), the refix `458bffd` (all fixed), the gate on a clean worktree (15,417 tests passed and 11 skipped, in 630 files; every check green) and `a335403` (the short descriptions in plain ASCII, every description capped in UTF-8 bytes too); CI green on `ef18c04` and `458bffd`, and on `3086e1f`, which carries `a335403` (whose own `ci` run that push cancelled). §R20 ruled. A read-only trade-deadline partner search ran with the trade Skill and was logged.
 - 2026-12-01 — `main` fast-forwarded `894f7da` → `3086e1f` (5 commits, no merge commit, the no-reply identity) with CI green on `main` (`ci` 46605278289, `docs` 46605278258, `secrets` 46605278304); the runtime clone pulled it, built the chat plugin (`--check` OK) and ran `npm run build` at 03:46 ET (zips: full `359c27739600…`, short `494f224d683b…`).  Three independent read-only checks of `3086e1f` (sources, adversarial, league facts) found 22 distinct defects in the record, 3 significant, and a re-check of the corrections 13 more, 1 significant (R20-3's tool scope); the next commit corrects all of them. The league check's `src/` defect (`espn_get_league`'s `unverified_fields`) and R20-2's `eff doctor` model are open items. The first trade scan had assumed a first-round bye the league check found not yet clinched (standings read before the week's results were final); it was re-run over the rest of the season and logged again.
-
+- 2026-12-09 — Dependabot PR 12 reviewed under plan 04 §2 (`8055c5a`: prettier 3.10.2 applied; `eslint-plugin-import-x` 4.19.0 and `hyparquet` 1.34.1 declined) and `hyparquet` minor and patch updates held at 1.31.5 through the 2026 season (`3f61e4b`). The owner ruled §R21 (R21-1: an output-neutral `src/` change, proved byte-identical by tests, may reach `main` without a Lane 2 round; R21-2: a release is a tagged version, tag `v0.1.0` now; R21-3: one batched Lane 2 round in the off-season after the output-neutral stages of C12, C17, C25, C35 and C7; R21-4: the Yahoo season-fresh port before the 2027 preseason). The release commit bumps the version to 0.1.0 (`package.json`, the lockfile root, `src/version.ts`, both plugin manifests, the Skills' `metadata.version`), moves `[Unreleased]` into `CHANGELOG.md`'s `[0.1.0] - 2026-12-09`, makes `check-changelog.mjs` release a section over GitHub's 125,000-character body limit with its lead and a link (the section is about 137,000), and updates the README; `main` is fast-forwarded to it once CI is green, then `v0.1.0` is tagged there and `release.yml` publishes the Release.
+- 2026-12-09 — Release `v0.1.0`: the release commit `6cb7c5f` (CI green on `build/phase-1`: `ci` 48256165414, `docs` 48256164777, `secrets` 48256164614; the full local gate green on a clean worktree of it: 15,423 unit tests passed and 11 skipped, 230 process tests, `npm pack --dry-run` 0.1.0 with 831 files); `main` fast-forwarded `8055c5a` → `6cb7c5f` (no merge commit, the no-reply identity) with CI green on `main` (`ci` 48259885509, `docs` 48259885740, `secrets` 48259885674); the annotated tag `v0.1.0` pushed on `6cb7c5f`; `release.yml` run 48263837286 green (the full gate, `build`, `release`), and the GitHub Release `v0.1.0` carries `espn-fantasy-football-mcp-0.1.0.tgz` and its `.sha256` (verified). The runtime clone is not updated by this step.

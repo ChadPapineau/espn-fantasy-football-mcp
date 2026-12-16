@@ -79,15 +79,37 @@ afterEach(() => {
   repo = undefined;
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
-/** A temp repository with what the chat build reads (helpers' copy plus the Claude Code manifest). */
+/**
+ * A temp repository with what the chat build reads (helpers' copy plus the Claude Code manifest and
+ * a marketplace catalogue listing the committed chat copy, which the CLI writes and checks too).
+ */
 function fresh(): TempRepo {
   repo = tempRepo();
   repo.write(
     ".claude-plugin/plugin.json",
     readFileSync(path.join(ROOT, ".claude-plugin", "plugin.json"), "utf8"),
   );
+  repo.write(".claude-plugin/marketplace.json", TEMP_MARKETPLACE);
   return repo;
 }
+/** A catalogue with the chat copy's entry at a version the build then sets. */
+const TEMP_MARKETPLACE = `${JSON.stringify(
+  {
+    name: "example-marketplace",
+    owner: { name: "Example" },
+    plugins: [
+      {
+        name: "espn-fantasy-football-chat",
+        source: "./plugins/espn-fantasy-football-chat",
+        description: "The decision Skills for Claude chat.",
+        version: "0.0.0",
+        license: "MIT",
+      },
+    ],
+  },
+  null,
+  2,
+)}\n`;
 function tempDir(): string {
   const d = realpathSync(mkdtempSync(path.join(tmpdir(), "eff-chat-")));
   dirs.push(d);

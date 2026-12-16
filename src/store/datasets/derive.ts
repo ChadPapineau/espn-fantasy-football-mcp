@@ -4,6 +4,7 @@
 // Ported from sibling @5302d5c, adapted (ESPN id parsing, epoch-ms kickoffs, the nflverse game id
 // derived from an ESPN pro game, ESPN team spellings). Phase 2 (plan 10 §3.2) adds the pbp, snap-count,
 // depth-chart, ffopportunity, Sleeper and RSS derivations at the end of the file.
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import { createHash } from "node:crypto";
 import { isNflTeam, type NflTeam } from "../../config/schema.js";
 import { ESPN_TO_NFLVERSE_TEAM } from "../../domain/crosswalk/types.js";
@@ -202,7 +203,9 @@ export function boolToInt(v: unknown): 0 | 1 | null {
  * (id 0) — no bye, not "week 0".
  */
 export function byeWeek(v: unknown): number | null {
-  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 22 ? v : null;
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= SCORING_PERIOD_MAX
+    ? v
+    : null;
 }
 
 /**
@@ -244,7 +247,8 @@ export function nflverseGameId(
 ): string | null {
   if (typeof season !== "number" || !Number.isInteger(season) || season < 1999 || season > 2999)
     return null;
-  if (typeof week !== "number" || !Number.isInteger(week) || week < 1 || week > 22) return null;
+  if (typeof week !== "number" || !Number.isInteger(week) || week < 1 || week > SCORING_PERIOD_MAX)
+    return null;
   if (typeof away !== "string" || typeof home !== "string") return null;
   if (!isNflTeam(away) || !isNflTeam(home) || away === home) return null;
   return `${String(season)}_${String(week).padStart(2, "0")}_${away}_${home}`;

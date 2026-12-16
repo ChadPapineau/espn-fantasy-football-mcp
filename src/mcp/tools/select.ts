@@ -11,6 +11,7 @@ import type { InputStamp } from "../envelope.js";
 import { EffError } from "../errors.js";
 import type { ToolContext } from "../define.js";
 import { espnIdOfGsis, leagueRef, readOpts, take, withinBudget } from "./common.js";
+import { integritySite } from "../integrity.js";
 import { rostersOf } from "./roster.js";
 
 /** What a selector resolved to. */
@@ -129,7 +130,15 @@ export async function selectPlayers(
         reason: "my_team_unresolved",
         hint: "Pass team_id, or run eff setup in a terminal so your team is recorded.",
       });
-    const rosters = await rostersOf(ctx, w, inputs, warnings, {}, team);
+    const rosters = await rostersOf(
+      ctx,
+      w,
+      inputs,
+      warnings,
+      {},
+      team,
+      integritySite(ctx, "select_players"),
+    );
     const roster = rosters.find((r) => r.team.team_id === team);
     if (roster === undefined) throw new EffError("NOT_FOUND");
     return { players: roster.entries.map((e) => e.player), roster, missing: 0 };

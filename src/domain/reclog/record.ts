@@ -5,6 +5,7 @@
 // original. Ported from sibling @cf3b015, adapted (ESPN integer player ids, nine roles, settings_hash
 // and seeding_mode_used in the input, the 20 000-char cap measured on the tool-visible fields).
 
+import { TOOL_WEEK_MAX } from "../../config/weeks.js";
 import {
   GSIS_ID_RE,
   SEASON_MIN,
@@ -32,7 +33,7 @@ import {
 /** Bounds of an E12 record (mirrors plan 02 §5 / src/mcp BOUNDS, RECORD_LIMITS, REC_LIMITS). */
 export const RECORD_BOUNDS = Object.freeze({
   /** 0..18: an onboarding or session record may be made in the preseason (period 0). */
-  week: { min: 0, max: 18 },
+  week: { min: 0, max: TOOL_WEEK_MAX },
   season: { min: SEASON_MIN, max: 2100 },
   /** rec.action, drivers[].name, assumptions[].*, alternatives[].action (TEXT_CAPS.rec_log_text). */
   textChars: TEXT_CAPS.rec_log_text,

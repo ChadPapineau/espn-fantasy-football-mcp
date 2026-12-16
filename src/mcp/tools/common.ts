@@ -61,9 +61,11 @@ import {
 } from "../../domain/league/types.js";
 import type { ScoringSettings } from "../../domain/scoring/types.js";
 import {
+  createUpstreamBudget,
   isUpstreamBudgetExhausted,
   partialWarning,
   type ReadOptions,
+  type UpstreamBudget,
 } from "../../providers/platform.js";
 import { BOUNDS } from "../bounds.js";
 import { stampToInput, type InputStamp } from "../envelope.js";
@@ -988,6 +990,22 @@ export function searchRow(
     has_outlook: p.has_outlook,
     crosswalk: xw.crosswalk,
   };
+}
+
+/**
+ * A read answered only from cache (a zero-request budget): null on a miss or any failure. The
+ * budget is not registered with the call's refusals, so it never adds a session line. Moved here
+ * from ops.ts unchanged (roadmap C7: the integrity hook reads its comparison sets this way).
+ */
+export async function cachedOnly<T>(
+  ctx: Pick<ToolContext, "requestId" | "nowMs">,
+  read: (budget: UpstreamBudget) => Promise<T>,
+): Promise<T | null> {
+  try {
+    return await read(createUpstreamBudget(ctx.requestId, ctx.nowMs, 0));
+  } catch {
+    return null;
+  }
 }
 
 /**

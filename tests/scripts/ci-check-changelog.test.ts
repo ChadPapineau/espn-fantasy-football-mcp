@@ -5,7 +5,14 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TAG_RE, changelogSection, checkRelease } from "../../scripts/ci/check-changelog.mjs";
+import {
+  RELEASE_BODY_MAX,
+  TAG_RE,
+  changelogSection,
+  changelogUrlFromEnv,
+  checkRelease,
+  releaseNotes,
+} from "../../scripts/ci/check-changelog.mjs";
 import { runCheck, tempDir, writeTree } from "../lint/helpers.js";
 
 const CHANGELOG = `# Changelog
@@ -91,15 +98,64 @@ describe("checkRelease", () => {
       }).problems,
     ).toEqual(["CHANGELOG.md's [0.2.0] date 2026-13-45 is not a calendar date"]);
   });
-  it("this repository is not releasable yet: version 0.0.0 has no CHANGELOG section (only [Unreleased])", () => {
+  it("this repository's version is releasable: a dated [X.Y.Z] section, notes within GitHub's limit, an [Unreleased] above it", () => {
     const pkg = JSON.parse(readFileSync(path.resolve("package.json"), "utf8")) as {
       version: string;
     };
     const changelog = readFileSync(path.resolve("CHANGELOG.md"), "utf8");
     expect(changelogSection(changelog, "Unreleased")).not.toBeNull();
+    const out = checkRelease({ tag: `v${pkg.version}`, pkgVersion: pkg.version, changelog });
+    expect(out.problems).toEqual([]);
+    expect(out.notes).not.toBeNull();
+    expect((out.notes ?? "").length).toBeLessThanOrEqual(RELEASE_BODY_MAX);
+  });
+});
+
+describe("GitHub's release-body limit", () => {
+  const big = (n: number) => `Lead paragraph.\n\n### Added\n\n${"- x\n".repeat(n)}`.trim();
+  it("a body within the limit is the notes, unchanged", () => {
+    const body = "Lead.\n\n### Fixed\n\n- the waiver timing";
+    expect(releaseNotes(body, "0.2.0")).toBe(body);
+    const exact = "a".repeat(RELEASE_BODY_MAX);
+    expect(releaseNotes(exact, "0.2.0")).toBe(exact);
+  });
+  it("an over-long body becomes its lead and a pointer to the full section (a link when given)", () => {
+    const body = big(RELEASE_BODY_MAX / 2);
+    expect(body.length).toBeGreaterThan(RELEASE_BODY_MAX);
+    expect(releaseNotes(body, "0.2.0")).toBe(
+      "Lead paragraph.\n\nThe full list of changes, too long for a release body, is the [0.2.0] section of `CHANGELOG.md` (also in the tarball).",
+    );
     expect(
-      checkRelease({ tag: `v${pkg.version}`, pkgVersion: pkg.version, changelog }).problems,
-    ).not.toEqual([]);
+      releaseNotes(body, "0.2.0", "https://github.com/o/r/blob/v0.2.0/CHANGELOG.md"),
+    ).toContain("[`CHANGELOG.md`](https://github.com/o/r/blob/v0.2.0/CHANGELOG.md)");
+  });
+  it("with no lead the pointer alone; a lead itself over the limit is refused", () => {
+    const noLead = `### Added\n\n${"- x\n".repeat(RELEASE_BODY_MAX / 2)}`;
+    expect(releaseNotes(noLead, "0.2.0")).toMatch(/^The full list of changes/);
+    const hugeLead = "y".repeat(RELEASE_BODY_MAX + 1);
+    expect(releaseNotes(hugeLead, "0.2.0")).toBeNull();
+    const log = `## [0.2.0] - 2026-12-01\n\n${hugeLead}\n`;
+    expect(checkRelease({ tag: "v0.2.0", pkgVersion: "0.2.0", changelog: log }).problems).toEqual([
+      `CHANGELOG.md's [0.2.0] section is over ${String(RELEASE_BODY_MAX)} characters and its lead (before the first "### ") is too`,
+    ]);
+  });
+  it("the link is built only from a well-formed Actions environment", () => {
+    expect(
+      changelogUrlFromEnv("v0.1.0", {
+        GITHUB_SERVER_URL: "https://github.com",
+        GITHUB_REPOSITORY: "o/r",
+      }),
+    ).toBe("https://github.com/o/r/blob/v0.1.0/CHANGELOG.md");
+    expect(changelogUrlFromEnv("v0.1.0", {})).toBeNull();
+    expect(
+      changelogUrlFromEnv("v0.1.0", { GITHUB_SERVER_URL: "http://x", GITHUB_REPOSITORY: "o/r" }),
+    ).toBeNull();
+    expect(
+      changelogUrlFromEnv("v0.1.0", {
+        GITHUB_SERVER_URL: "https://github.com",
+        GITHUB_REPOSITORY: "o/r)[x](y",
+      }),
+    ).toBeNull();
   });
 });
 

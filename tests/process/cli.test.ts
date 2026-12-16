@@ -185,7 +185,9 @@ describe("eff (process)", () => {
     };
     expect(doc.exit_code).toBe(3);
     expect(doc.online).toBe(false);
-    expect(doc.rows.map((x) => x.n)).toEqual(Array.from({ length: 26 }, (_, i) => i));
+    // row 26 (roadmap C7 Stage A): snapshot integrity, a skip with no store
+    expect(doc.rows.map((x) => x.n)).toEqual(Array.from({ length: 27 }, (_, i) => i));
+    expect(doc.rows.find((x) => x.id === "snapshot_integrity")?.status).toBe("skip");
     expect(doc.rows.find((x) => x.id === "credential_store")?.status).toBe("credentials");
     expect(existsSync(path.join(t.cache, "store.sqlite"))).toBe(false);
   });

@@ -14,6 +14,11 @@
 // trusted). `--revert` undoes the last applied change set under the same rules. Never
 // dispatched by `serve` (the MCP layer cannot import src/cli — eslint's layer rule) and never in the
 // launchd job list (src/cli/launchd.ts JOBS). Network: none. Keychain: none. New here.
+// Roadmap C17 Stages A and B (plan 10 §3.3 C9 re-fit; research 05 §1 step 9): when the stored set
+// carries the position-CV evidence, the run prints a dispersion section (per position: n, the CV in
+// effect, the CRPS argmin, the diagnostics, the step proposed or why not; p10–p90 and 1-sd coverage
+// with Wilson and week-clustered intervals) and `--json` adds it as `dispersion` — numbers, position
+// keys and fixed words only. `position_cv.<POS>` proposals apply through the same planApply checks.
 import path from "node:path";
 import {
   ensureSecureDir,
@@ -37,6 +42,11 @@ import {
   type TunedParameters,
 } from "../domain/reclog/tune.js";
 import type { ParameterProposalRepository, ParameterProposalSet } from "../domain/reclog/types.js";
+import {
+  dispersionReport,
+  renderDispersion,
+  type DispersionReport,
+} from "../domain/reclog/dispersion.js";
 import type { StoreFactory, StoreRepositories } from "../store/types.js";
 import { EXIT } from "./exit.js";
 import { isTty, writeLine, type CliIo } from "./io.js";
@@ -197,6 +207,8 @@ interface TuneReport {
   /** Always false: the JSON form is the dry run's (an apply is interactive). */
   readonly applied: false;
   readonly notes: readonly string[];
+  /** Roadmap C17: the position-CV fit and band coverage; null when the set carries no evidence. */
+  readonly dispersion: DispersionReport | null;
 }
 
 /** Runs `eff tune`. Exit 0 on a dry run or an applied change set; 1 nothing applied; 2 refused here. */
@@ -296,6 +308,7 @@ export async function tune(
     refused: plan.refused,
     applied: false,
     notes,
+    dispersion: set === null ? null : dispersionReport(set),
   });
   const print = async (): Promise<void> => {
     if (opts.json) {
@@ -314,6 +327,8 @@ export async function tune(
       await out(opts.revert ? "would restore:" : "would change:");
       for (const l of lines) await out(l);
     }
+    const disp = set === null || opts.revert ? null : dispersionReport(set);
+    if (disp !== null) for (const l of renderDispersion(disp)) await out(l);
   };
 
   if (!opts.apply) {

@@ -7,6 +7,8 @@
 // 0600/0700, after `--yes` or a y/N answer on a terminal; `--ack <check>` is the human
 // acknowledgement of an open health check (src/domain/league/types.ts CheckAcknowledger "doctor").
 // Ported from sibling @5daa625, adapted (the ESPN rows: credential store, drift, gates, online).
+// Row 2's fix for a bad local-scope entry (re-run in its folder with `--scope local`): ported from
+// sibling @9b25e8c, adapted (plan 03 §4.2, §5 #2).
 import {
   accessSync,
   chmodSync,
@@ -129,6 +131,8 @@ import {
   type StoreOpenReason,
 } from "./store-access.js";
 import { CACHE_DIRS } from "./uninstall.js";
+import { checkSnapshotSet, newestSnapshotSet, previousSnapshotTeams } from "./integrity.js";
+import { actionableOf } from "../domain/league/integrity.js";
 import { createServer } from "node:net";
 
 export { exitCodeFor, type DoctorRow, type RowStatus } from "./doctor-rows.js";
@@ -596,6 +600,9 @@ async function launchConfigRow(
   let pluginHard = false;
   let desktopHard = false;
   let entryHard = false;
+  /** A Claude Code local-scope entry has a hard problem: a user-scope replacement would not reach
+   * its folder, where the narrower local entry is what Claude Code starts (sibling QA-2-063). */
+  let localHard = false;
   let found = 0;
   const codeRegistrations: ClientEntry[] = [];
   /** Every Claude Code registration, declined and absent ones too (the keep rule sees none of
@@ -721,6 +728,7 @@ async function launchConfigRow(
       for (const x of p.soft) details.push(`${where}: warning: ${x}`);
       if (p.hard.length > 0) {
         hard = entryHard = true;
+        if (e.scope === "local") localHard = true;
         if (s.client === "desktop") desktopHard = true;
       }
       if (p.soft.length > 0) soft = true;
@@ -1188,7 +1196,11 @@ async function launchConfigRow(
               : null,
           ]
         : [
-            "replace the entry with the output of `eff print-config --client desktop` (or --client code)",
+            `replace the entry with the output of \`eff print-config --client desktop\` (or --client code)${
+              localHard
+                ? "; for a local-scope entry run that command in a terminal in its folder with `--scope local` in place of `--scope user`"
+                : ""
+            }`,
             duplicateFix,
           ]
       )
@@ -1260,7 +1272,8 @@ async function launchConfigRow(
 /**
  * Row 3: no cookie-shaped env value and no ESPN_S2/SWID-named key in any client config — every
  * scope Claude Code keeps (user, local, and the project `.mcp.json` files: Stage C finding
- * doctor-project-scope-mcp-json-unscanned) and Claude Desktop's. Never a value: where it is and what.
+ * doctor-project-scope-mcp-json-unscanned) and Claude Desktop's, its `projects` key included (Desktop
+ * never reads it, but a cookie there is plaintext on disk). Never a value: where it is and what.
  */
 export function checkClientSecrecy(scans: readonly ClientConfigScan[]): DoctorRow {
   const title = "Client config secrecy";
@@ -1269,7 +1282,12 @@ export function checkClientSecrecy(scans: readonly ClientConfigScan[]): DoctorRo
   for (const s of scans) {
     for (const b of s.envBlocks) {
       any = true;
-      const where = b.scope === "desktop" ? s.client : whereOf(b.scope, b.dir);
+      const where =
+        b.desktopProjects === true
+          ? `desktop (projects key ${b.dir ?? "?"}, which Claude Desktop never reads)`
+          : b.scope === "desktop"
+            ? s.client
+            : whereOf(b.scope, b.dir);
       for (const f of cookieFindings(b.env))
         details.push(
           f === "key"
@@ -2265,6 +2283,10 @@ export async function checkLaunchd(
         ? "waiverNextExecutionDate was not ahead even on a fresh read: `snapshot pool` uses waiverProcessHour read as ET for now (unverified — ADV OBJ-16)"
         : "waiverNextExecutionDate is absent: `snapshot pool` uses waiverProcessHour read as ET (unverified — ADV OBJ-16)",
     );
+  else if (basis === "last_execution_time")
+    details.push(
+      "waiverNextExecutionDate is not ahead: `snapshot pool` uses the last run's time of day on the next process day (inferred)",
+    );
   else if (basis === "status" && stateToken(state, "pool.anchor_et") === "disagrees")
     details.push(
       "waiverNextExecutionDate disagrees with waiverProcessHour read as ET: `snapshot pool` follows waiverNextExecutionDate (the process hour's zone is unverified — ADV OBJ-16)",
@@ -2695,6 +2717,57 @@ export function defaultClientLog(home: string): string {
   return path.join(home, "Library", "Logs", "Claude", `mcp-server-${SERVER_NAME}.log`);
 }
 
+/**
+ * Row 26: the newest stored roster-snapshot set's integrity (roadmap C7 Stage A; src/cli/integrity.ts),
+ * zero requests: codes and counts only. `warn` on an actionable hard finding (H3 is held and counted
+ * only) — ESPN's data, which the install cannot fix; `skip` without a store or a snapshot.
+ */
+export function checkSnapshotIntegrity(
+  store: Store | null,
+  config: Pick<LenientConfig, "leagueId" | "season"> | null,
+): DoctorRow {
+  const title = "Snapshot integrity";
+  if (store === null || config === null)
+    return row(26, "snapshot_integrity", title, "skip", "store not open");
+  try {
+    const set = newestSnapshotSet(store.repos.rosterSnapshots);
+    if (set === null)
+      return row(26, "snapshot_integrity", title, "skip", "no roster snapshot stored yet");
+    const settings =
+      config.leagueId === null
+        ? null
+        : store.repos.leagueSettings.latest(config.leagueId, config.season);
+    // no league size (the stored settings hold none): the previous run's team set stands in
+    const r = checkSnapshotSet(set, {
+      slots: settings?.slots ?? null,
+      settingsFetchedAt: settings?.fetched_at ?? null,
+      otherTeamSets: {
+        previous_snapshot: previousSnapshotTeams(store.repos.rosterSnapshots, set),
+      },
+    });
+    const act = actionableOf(r.report);
+    const where = `week ${String(r.week)} snapshot taken ${r.taken_at}`;
+    if (act.length === 0)
+      return row(26, "snapshot_integrity", title, "ok", `${where}: no hard finding`);
+    return row(
+      26,
+      "snapshot_integrity",
+      title,
+      "warn",
+      `${where}: ${act.map((f) => `${f.code} x${String(f.count)}`).join(", ")}`,
+      "`eff integrity` lists the codes and player ids; a fault that the next nightly snapshot repeats is in ESPN's data, not this install",
+    );
+  } catch (e) {
+    return row(
+      26,
+      "snapshot_integrity",
+      title,
+      "skip",
+      `could not read the snapshots: ${errorText(e)}`,
+    );
+  }
+}
+
 const LOG_BAD_RE = /error|exception|fail|EACCES|ENOENT|not found|exited|disconnect/i;
 
 /** Row 25: the client's MCP-log tail for this server, redacted (registered values + patterns). */
@@ -3097,6 +3170,7 @@ export async function runDoctor(io: CliIo, opts: DoctorOptions): Promise<DoctorR
     rows.push(...checkHealthChecks(store));
     rows.push(checkStaleBuild(io.packageRoot, plugin));
     rows.push(checkClientLog(opts.clientLog ?? defaultClientLog(io.home), secrets));
+    rows.push(checkSnapshotIntegrity(store, config));
   } finally {
     if (ex.kind === "open") ex.store.close();
   }

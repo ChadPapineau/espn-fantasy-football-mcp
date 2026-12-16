@@ -15,6 +15,7 @@
 // check's; and a retry waits only the jittered backoff — the per-source politeness interval spaces a
 // run's distinct requests and each retry attempt starts a fresh spacing window, while the per-day
 // caps count every attempt's requests (plan 01 §5.7 "retry 3× with jitter inside one run" vs §6).
+import { SCORING_PERIOD_MAX } from "../config/weeks.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { statSync } from "node:fs";
 import { join } from "node:path";
@@ -275,7 +276,8 @@ function validRequest(req: RefreshRequest): boolean {
   return (
     req.seasons.length > 0 &&
     req.seasons.every((s) => Number.isInteger(s) && s >= 1999 && s <= 2100) &&
-    (req.week === null || (Number.isInteger(req.week) && req.week >= 1 && req.week <= 22))
+    (req.week === null ||
+      (Number.isInteger(req.week) && req.week >= 1 && req.week <= SCORING_PERIOD_MAX))
   );
 }
 

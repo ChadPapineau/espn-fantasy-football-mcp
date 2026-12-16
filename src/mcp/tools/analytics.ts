@@ -11,6 +11,7 @@
 // test-only switch (cpuDeadlineMs: null = off, plan 10 A8a; changelog R5). compare pairs E2 skips
 // are named in warnings (R5).
 import { z } from "zod/v4";
+import { SCORING_PERIOD_MAX, TOOL_WEEK_MAX } from "../../config/weeks.js";
 import {
   analyzeLineup,
   analyzeWaivers,
@@ -108,8 +109,10 @@ import {
   optionalScheduleOf,
   scheduleWarning,
   fallbackWarning,
+  type FreshnessArgs,
   type RosReading,
 } from "./common.js";
+import { crossChecked, integrityModeOf, integritySite } from "../integrity.js";
 import { rostersOf } from "./roster.js";
 import {
   canonical,
@@ -135,7 +138,8 @@ import { selectPlayers } from "./select.js";
 import { analyzeWaiversP1 } from "../../domain/analytics/phase2.js";
 import { inTurns, turnIfSpent } from "../../domain/analytics/cooperative.js";
 import { waiverP1ExtrasSteps } from "./market-p1.js";
-import { playoffAliveOf, projectMany } from "./p1-common.js";
+import { playoffAliveOf, projectMany, seasonInputs, withMedianNotes } from "./p1-common.js";
+import { cachedSeason, seasonCacheKey } from "../seasonCache.js";
 import {
   fitPremiumFromHistory,
   seasonFeedFromTransactions,
@@ -287,8 +291,9 @@ export function cpuDeadlineOf(ctx: ToolContext): number | null {
  * Carries an inner sampler's outcome into the calling tool (plan 07 E1 [A-7]; the envelope rule of
  * plan 01 §4.2): its warnings — the "partial: k of n paths before the CPU deadline" line included —
  * join the call's (each once), and its `partial` is returned for the caller's own flag, so a number
- * built from fewer paths is never reported as complete. No cache holds a season simulation: the
- * per-call memo keeps only the league reads (plan 07 E1: a `partial` result is never cached).
+ * built from fewer paths is never reported as complete. The per-call memo keeps only the league
+ * reads; the season cache (seasonCache.ts, roadmap C25) keeps complete simulations only (plan 07 E1:
+ * a `partial` result is never cached).
  */
 export function carryOutcome(
   out: { readonly partial: boolean; readonly warnings: readonly string[] } | null,
@@ -376,6 +381,10 @@ export async function project(
     // the P1 player_sim basis where the opportunity inputs exist (plan 10 §3.2): under full only,
     // so the P0 core toolset's projections are unchanged
     player_sim: ctx.options.toolset === "full",
+    // roadmap C12: ESPN's 0 for a QUESTIONABLE first week (default `espn`: served as before)
+    espn_zero_mode: ctx.options.espnZeroQ ?? "espn",
+    // roadmap C17 Stage B: the human-applied position_cv.<POS> values (none: the shipped CVs)
+    cv_overrides: ctx.options.tuned?.values ?? null,
   });
   // Phase 3 (plan 10 §3.3; plan 07 E1 → v2-opportunity): under full, the first target week of every
   // QB/RB/WR/TE whose opportunity inputs exist is served by v2 (basis player_sim; ESPN's mean stays
@@ -453,7 +462,7 @@ export const projectionSchema = z.strictObject({
         gsis_id: gsisOrNull,
         name: playerName,
         position,
-        weeks: z.array(projectionWeekSchema).max(22),
+        weeks: z.array(projectionWeekSchema).max(SCORING_PERIOD_MAX),
         ros_total: distNull,
         stat_line_expectation: z.record(canonical, z.number()).optional(),
         drivers: z.array(driverSchema).max(20),
@@ -1087,20 +1096,13 @@ export async function seasonContext(
   readingMode: "espn_rule" | "points_only",
   warnings: string[],
 ): Promise<LineupSeasonContext | null> {
-  const regular = rules.playoffs.regular_season_matchups;
-  const derived = standingsFromMatchups(matchups, regular, rules.playoffs.matchup_periods);
-  const teams: SeasonTeam[] =
-    standings === null
-      ? derived.teams
-      : standings.teams.map((t) => ({
-          team_id: t.team_id,
-          division_id: t.division_id,
-          wins: t.wins,
-          losses: t.losses,
-          ties: t.ties,
-          points_for: t.points_for,
-          points_against: t.points_against,
-        }));
+  // the same inputs as runSeason (roadmap C25: the median game under EFF_MEDIAN_GAME on / auto)
+  const {
+    teams,
+    played,
+    remaining,
+    median_state: median,
+  } = seasonInputs(matchups, standings, rules, ctx.options.medianGame ?? "off");
   const remainingWeeksN = regularSeasonWeeks(rules.playoffs).filter((x) => x >= w).length;
   const pfCtx = pfContextOf(teams, me, rules.playoffs.team_count ?? 4);
   if (readingMode === "points_only")
@@ -1108,10 +1110,10 @@ export async function seasonContext(
   const teamCount = rules.playoffs.team_count;
   if (teamCount === null || teams.length < 2 || !teams.some((t) => t.team_id === me)) return null;
   try {
-    const sim = await simulateSeason({
+    const req = {
       teams,
-      played: derived.played,
-      remaining: derived.remaining,
+      played,
+      remaining,
       me,
       playoff: {
         team_count: Math.min(teamCount, teams.length),
@@ -1122,11 +1124,24 @@ export async function seasonContext(
       seeding_mode: "espn_rule",
       seeding_config: { mode: "espn_rule", confirmed_at: ctx.services.seedingConfirmedAt },
       n_sims: BOUNDS.nSims.default,
+      ...(median?.enabled === true ? { median: { enabled: true } } : {}),
       clock: ctx.services.clock,
       pacer: ctx.pacer,
       rng: seededRng(seed),
       deadline_ms: cpuDeadlineOf(ctx),
-    });
+    } as const;
+    // roadmap C25 Stage 2: an identical run is shared (seasonCache.ts; byte-identical)
+    const sim = withMedianNotes(
+      await cachedSeason(
+        ctx.services,
+        seasonCacheKey("plain", seed, req),
+        { clock: ctx.services.clock },
+        () => simulateSeason(req),
+        ctx.options.seasonCache !== false,
+        ctx.pacer,
+      ),
+      median,
+    );
     // a deadline-stopped run's exchange rate comes from fewer paths: say so (warning + partial)
     carryOutcome(sim, warnings);
     const reading = sim.data.readings[0];
@@ -1175,7 +1190,15 @@ export const analyzeLineupTool = defineTool({
     const settings = await settingsOf(ctx, inputs);
     const slots = await slotsOf(ctx, inputs);
     const rules = await rulesOf(ctx, inputs);
-    const rosters = await rostersOf(ctx, w, inputs, warnings, args, team);
+    const rosters = await rostersOf(
+      ctx,
+      w,
+      inputs,
+      warnings,
+      args,
+      team,
+      integritySite(ctx, "analyze_lineup"),
+    );
     const mine = rosters.find((r) => r.team.team_id === team);
     if (mine === undefined) throw new EffError("NOT_FOUND");
     // an optional read (changelog §R13, R13-2; R11-4): a budget shortfall, an outage or a session
@@ -1554,7 +1577,7 @@ export const candidateSchema = z.strictObject({
   value: dist,
   s: z.number(),
   s_with_ir_move: z.number().nullable(),
-  p_role_holds: z.array(z.strictObject({ week, p: prob })).max(18),
+  p_role_holds: z.array(z.strictObject({ week, p: prob })).max(TOOL_WEEK_MAX),
   p_k_win: probNull,
   p_clears_to_fa: z
     .strictObject({
@@ -1601,6 +1624,13 @@ export const waiversSchema = z.strictObject({
   mode_used: z.enum(["priority", "faab"]),
   phase: z.enum(["pre_run", "post_run"]),
   next_run_at: isoNull,
+  next_run_basis: z.enum([
+    "status",
+    "player_waiver_date",
+    "last_execution_time",
+    "process_days_et",
+    "unknown",
+  ]),
   last_run_at: isoNull,
   k: count.nullable(),
   // the usable weeks after the claim week, playoff weeks weighted by P(alive) under full (plan 07
@@ -1725,6 +1755,23 @@ export function defaultWaiverMarket(slots: Pick<RosterSlots, "slots">): {
 }
 
 /**
+ * The pool pages candidatePool reads for these arguments (each one request when uncached): one for
+ * named candidates, the default market, no positions or more than E5_POOL_PAGES positions; else one
+ * per position. Roadmap C7 Stage B counts them into the waivers' integrity reserve.
+ */
+export function poolPageCount(
+  positions: readonly string[] | undefined,
+  ids: readonly number[] | undefined,
+  slots: Pick<RosterSlots, "slots">,
+): number {
+  if (ids !== undefined) return 1;
+  const market = positions === undefined ? defaultWaiverMarket(slots) : { slot: null, positions };
+  if (market.slot !== null) return 1;
+  const n = market.positions.length;
+  return n === 0 || n > E5_POOL_PAGES ? 1 : n;
+}
+
+/**
  * The players E5 prices. Named `candidates` are read by id. With no positions, the default market
  * (defaultWaiverMarket: the flex slot's page, said in a warning); with ≤ E5_POOL_PAGES positions,
  * one page per position — each its best E5_POSITION_PAGE available players by ESPN's rest-of-season
@@ -1743,13 +1790,14 @@ export async function candidatePool(
   inputs: InputStamp[],
   slots: Pick<RosterSlots, "slots">,
   warnings: string[],
+  fresh: FreshnessArgs = {},
 ): Promise<PlatformPlayer[]> {
   if (ids !== undefined) {
     const got = await ctx.services.platform.getPlayers(
       leagueRef(ctx),
       ids.map((id) => ({ platform: "espn" as const, id })),
       w,
-      readOpts(ctx),
+      readOpts(ctx, fresh),
     );
     return [...take(ctx, got, inputs)];
   }
@@ -1758,7 +1806,7 @@ export async function candidatePool(
       leagueRef(ctx),
       { status: "AVAILABLE", position, sort: "projection_ros", week: w, injured: null },
       { limit, offset: 0 },
-      readOpts(ctx),
+      readOpts(ctx, fresh),
     );
     return take(ctx, got, inputs).items;
   };
@@ -2142,10 +2190,20 @@ export const analyzeWaiversTool = defineTool({
       warnings.push(
         "value_source ensemble needs EFF_TOOLSET=full: valued on ESPN's rest-of-season projection",
       );
-    const rosters = await rostersOf(ctx, w, inputs, warnings, args, team);
-    const mine: Roster | undefined = rosters.find((r) => r.team.team_id === team);
-    if (mine === undefined) throw new EffError("NOT_FOUND");
-    const pool = await candidatePool(
+    const rostersRead = await rostersOf(
+      ctx,
+      w,
+      inputs,
+      warnings,
+      args,
+      team,
+      integritySite(ctx, "analyze_waivers", () =>
+        poolPageCount(args.positions, args.candidates, slots),
+      ),
+    );
+    if (!rostersRead.some((r) => r.team.team_id === team)) throw new EffError("NOT_FOUND");
+    const poolFrom = inputs.length;
+    const poolRead = await candidatePool(
       ctx,
       w,
       args.positions,
@@ -2154,6 +2212,31 @@ export const analyzeWaiversTool = defineTool({
       slots,
       warnings,
     );
+    // roadmap C7 Stage B: X1, the pool against the rosters (EFF_INTEGRITY log/warn only; under
+    // `off` nothing runs and the two reads are used as read)
+    const { rosters, pool } =
+      integrityModeOf(ctx) === "off"
+        ? { rosters: rostersRead, pool: poolRead }
+        : await crossChecked(
+            ctx,
+            w,
+            rostersRead,
+            {
+              players: poolRead,
+              from: poolFrom,
+              to: inputs.length,
+              pages: poolPageCount(args.positions, args.candidates, slots),
+              reread: (into, scratch) =>
+                candidatePool(ctx, w, args.positions, args.candidates, into, slots, scratch, {
+                  force_refresh: true,
+                }),
+            },
+            inputs,
+            integritySite(ctx, "analyze_waivers"),
+            args,
+          );
+    const mine: Roster | undefined = rosters.find((r) => r.team.team_id === team);
+    if (mine === undefined) throw new EffError("NOT_FOUND");
     // an optional read (changelog §R13, R13-2; R11-4): a budget shortfall, an outage or a session
     // refusal prices the claims at the cold-start rank, said by cause; a bug is INTERNAL
     let stFailure: unknown = null;
@@ -2245,6 +2328,8 @@ export const analyzeWaiversTool = defineTool({
       ...(args.look_ahead === undefined ? {} : { look_ahead: args.look_ahead }),
       include_drop: args.include_drop,
       settings,
+      // roadmap C17 Stage B: the human-applied position_cv.<POS> values (none: the shipped CVs)
+      cv_overrides: ctx.options.tuned?.values ?? null,
       schedule: sched?.schedule ?? null,
       kdst,
       adds_remaining: null,

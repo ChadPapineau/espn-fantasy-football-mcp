@@ -1152,13 +1152,21 @@ describe("R18-1 and R17-3: no trigger case changes, and no Skill's frontmatter",
       "33d0a7d36c9c0d6dc9585ebb512f26dbb5e56e280e43d07e08225454597ef7d0",
     ],
   };
-  /** A SKILL.md's frontmatter block, its two fences included. */
+  /**
+   * A SKILL.md's frontmatter block, its two fences included, with the generated `metadata.version`
+   * line put back to round 9's "0.0.0": a version bump is not a behaviour change (ruling R21-2), and
+   * the stamped value is held equal to package.json's below.
+   */
   const frontmatter = (text: string): string => {
     expect(text.startsWith("---\n")).toBe(true);
-    return text.slice(0, text.indexOf("\n---\n", 4) + 5);
+    const fm = text.slice(0, text.indexOf("\n---\n", 4) + 5);
+    const stamped = /^ {2}version: "([^"]*)"$/m.exec(fm)?.[1];
+    const pkg = JSON.parse(read("package.json")) as { version: string };
+    expect(stamped).toBe(pkg.version);
+    return fm.replace(/^ {2}version: "[^"]*"$/m, '  version: "0.0.0"');
   };
   it.each(SKILLS)(
-    "%s: its trigger cases and its frontmatter are round 9's, byte for byte",
+    "%s: its trigger cases and its frontmatter are round 9's, byte for byte (the stamped version aside, R21-2)",
     (skill) => {
       const [trigger, fm] = PINNED[skill];
       expect(sha(read(`skills/${skill}/evals/trigger_eval.json`))).toBe(trigger);

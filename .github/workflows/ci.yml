@@ -315,13 +315,19 @@ jobs:
       - name: tsc --noEmit (src + tests + scripts)
         run: npm run typecheck
 
-  test:
-    name: test
+  test-shard:
+    name: test (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
-    # the unit + coverage suite took 12.7 min on 2026-10-19 and outgrew 15 with Stage C's regression tests;
-    # by 2026-11-24 it took about 23 min, and over 30 on slower runners (three timeouts, no failing test);
-    # a wall-clock budget, not a quality gate (coverage thresholds are unchanged)
+    # the unit + coverage suite took 12.7 min on 2026-10-19, about 23 min by 2026-11-24 in one job, and
+    # outgrew a 45-min budget on 2026-12-10 with the roadmap's byte-identity goldens (no failing test):
+    # three shards on three runners, each writing a blob report with its coverage; the `test` job
+    # merges them and gates the whole. A shard checks no threshold (its coverage is partial by design;
+    # EFF_COVERAGE_SHARD in vitest.config.ts). A wall-clock budget, not a quality gate.
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -334,8 +340,46 @@ jobs:
           package-manager-cache: false
       - name: Install (lockfile only, no lifecycle scripts)
         run: npm ci
-      - name: Tests with coverage (vitest thresholds, plan 05 §7)
-        run: npm run test:coverage
+      - name: Tests with coverage, one shard (blob report)
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: npm run test:coverage:shard -- --shard="$SHARD/3"
+      - name: Upload the shard's blob report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blob-${{ matrix.shard }}
+          path: .vitest/blob/
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
+  test:
+    name: test
+    needs: test-shard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node (.nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install (lockfile only, no lifecycle scripts)
+        run: npm ci
+      - name: Download the three shards' blob reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: blob-*
+          path: .vitest/blob/
+          merge-multiple: true
+      - name: Merged tests with coverage (vitest thresholds, plan 05 §7)
+        run: |
+          test "$(find .vitest/blob -maxdepth 1 -name 'blob-*' -type f | wc -l)" -eq 3
+          npm run test:coverage:merge
       - name: Coverage gate, independent re-check (per-file 100 % modules)
         run: npm run check:coverage
       - name: Upload the coverage report

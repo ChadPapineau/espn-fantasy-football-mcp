@@ -15,6 +15,7 @@ import type {
 import { z } from "zod/v4";
 import { inTurns, turnIfSpent, yieldTurn } from "../domain/analytics/cooperative.js";
 import { threadCpuClock } from "../domain/clock.js";
+import { createIntegrityLog, sayIntegrity, type IntegrityLog } from "./integrity-log.js";
 import { createUpstreamBudget, type UpstreamBudget } from "../providers/platform.js";
 import {
   CallCancelled,
@@ -153,6 +154,12 @@ export interface ToolContext extends HandlerContext {
    * data unavailable (changelog §R10, R10-11, R10-12 house form; the round-4c E13 defect).
    */
   readonly refusals: SessionRefusals;
+  /**
+   * The roster integrity lines this call recorded (roadmap C7 Stage B; integrity-log.ts): said by
+   * runTool after the session line. Only `EFF_INTEGRITY=warn` records one; optional so a context a
+   * test builds by hand needs none.
+   */
+  readonly integrity?: IntegrityLog;
 }
 
 /** One tool's definition. */
@@ -474,6 +481,7 @@ export function toolContext(
     memo: new Map(),
     budget,
     refusals,
+    integrity: createIntegrityLog(),
     pacer: productionCallPacer(services.clock, controls, account),
   };
 }
@@ -649,7 +657,8 @@ export async function runTool(
   try {
     ctx.pacer.throwIfCancelled();
     // a session refusal the tool absorbed and did not say is said: partial, one fixed line
-    out = sayRefusals(await def.run(args as never, ctx), ctx.refusals);
+    // then the roster integrity lines (EFF_INTEGRITY=warn only; roadmap C7 Stage B)
+    out = sayIntegrity(sayRefusals(await def.run(args as never, ctx), ctx.refusals), ctx.integrity);
     // a call cancelled while its last step ran is not answered (the transport drops the reply)
     ctx.pacer.throwIfCancelled();
   } catch (e) {

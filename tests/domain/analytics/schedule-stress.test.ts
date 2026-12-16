@@ -8,6 +8,7 @@
 // option never lowers a week's lineup); the cooperative deadline; hostile inputs.
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { sigmaOf } from "../../../src/domain/analytics/math.js";
 import { AnalyticsError, ROSTER_EMPTY_TEXT } from "../../../src/domain/analytics/errors.js";
 import {
   SCHEDULE,
@@ -566,5 +567,38 @@ describe("F3: a week's row does not change with the window", () => {
       ),
       { numRuns: 60 },
     );
+  });
+});
+
+// Roadmap C17 Stage B (review finding: the streamer spread read the raw table): a human-applied
+// position_cv.<POS> reaches the streamers in each week's lineup Dist; with none applied the data is
+// byte-identical to the shipped answer.
+describe("analyzeSchedule cv_overrides (roadmap C17 Stage B)", () => {
+  it("none applied (absent, null, empty, unrelated, out of bounds): byte-identical data", async () => {
+    const base = JSON.stringify((await analyzeSchedule(rq())).data);
+    for (const cv of [
+      null,
+      {},
+      { "shrink_k.yards_per_target": 50 },
+      { "position_cv.D/ST": 0.9 },
+      { "position_cv.RB": 1.5 },
+      { "position_cv.TE": Number.POSITIVE_INFINITY },
+    ])
+      expect(JSON.stringify((await analyzeSchedule(rq({ cv_overrides: cv }))).data)).toBe(base);
+  });
+  it("position_cv.RB widens the weeks an RB streamer starts and keeps every mean", async () => {
+    const a = (await analyzeSchedule(rq())).data.weeks;
+    const b = (await analyzeSchedule(rq({ cv_overrides: { "position_cv.RB": 1.2 } }))).data.weeks;
+    expect(b.map((w) => w.week)).toEqual(a.map((w) => w.week));
+    let widened = 0;
+    a.forEach((w, i) => {
+      const q = b[i];
+      expect(q?.lineup_pts.mean).toBe(w.lineup_pts.mean);
+      const sa = sigmaOf(w.lineup_pts);
+      const sb = sigmaOf(q?.lineup_pts ?? w.lineup_pts);
+      expect(sb).toBeGreaterThanOrEqual(sa);
+      if (sb > sa) widened += 1;
+    });
+    expect(widened).toBeGreaterThan(0);
   });
 });

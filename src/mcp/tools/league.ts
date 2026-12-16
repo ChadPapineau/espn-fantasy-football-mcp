@@ -72,6 +72,7 @@ import {
 } from "../bounds.js";
 import { TRUNCATION_HINTS, type InputStamp } from "../envelope.js";
 import { EffError } from "../errors.js";
+import { checkedDirect, integrityModeOf } from "../integrity.js";
 import { defineTool, dropLastTrim, type ToolContext } from "../define.js";
 import {
   clockWeek,
@@ -1043,6 +1044,10 @@ export const getLiveScoreboard = defineTool({
         );
         return null;
       });
+      // roadmap C7 Stage B: checked under EFF_INTEGRITY log/warn, never re-read (this read is
+      // already the call's third): logged, and under `warn` a hard fault is said as not re-read
+      // (the budget); under `off` nothing runs
+      if (rosters !== null && integrityModeOf(ctx) !== "off") await checkedDirect(ctx, w, rosters);
       if (rosters !== null)
         counts = starterGameCounts(take(ctx, rosters, inputs), sched.schedule, w, ctx.nowMs);
     }

@@ -718,7 +718,7 @@ describe("the fixture facts the lines rest on (in process, no network)", () => {
   });
 });
 
-describe("every Skill's frontmatter is 8f1c406's, byte for byte (R18-1, R17-3: no description or when_to_use changes)", () => {
+describe("every Skill's frontmatter is 8f1c406's, byte for byte but the stamped version (R18-1, R17-3: no description or when_to_use changes; R21-2)", () => {
   // sha256 of each SKILL.md's frontmatter block (from the opening "---" through the closing one) at
   // 8f1c406, the head round 9 ran on (git show 8f1c406:skills/<skill>/SKILL.md)
   const AT_8F1C406: Readonly<Record<string, string>> = {
@@ -739,6 +739,13 @@ describe("every Skill's frontmatter is 8f1c406's, byte for byte (R18-1, R17-3: n
   it.each(SKILLS)("%s", (skill) => {
     const fm = /^---\n[\s\S]*?\n---\n/.exec(body(skill))?.[0] ?? "";
     expect(fm.length).toBeGreaterThan(0);
-    expect(createHash("sha256").update(fm).digest("hex")).toBe(AT_8F1C406[skill]);
+    // the generated metadata.version is put back to 8f1c406's "0.0.0": a version bump is not a
+    // behaviour change (ruling R21-2); the stamped value must be package.json's
+    const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
+      version: string;
+    };
+    expect(/^ {2}version: "([^"]*)"$/m.exec(fm)?.[1]).toBe(pkg.version);
+    const asPinned = fm.replace(/^ {2}version: "[^"]*"$/m, '  version: "0.0.0"');
+    expect(createHash("sha256").update(asPinned).digest("hex")).toBe(AT_8F1C406[skill]);
   });
 });

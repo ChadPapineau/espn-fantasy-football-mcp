@@ -133,6 +133,26 @@ export interface V2Target {
   /** ESPN's weekly projection under this league's S, or null. */
   readonly espn_mean: number | null;
   readonly availability: V2Availability;
+  /**
+   * Roadmap C12 (EFF_ESPN_ZERO_Q=estimate): v1 replaced ESPN's 0 for this QUESTIONABLE week
+   * (projection.ts; the decision is v1's, made on ESPN's raw status — v2 never decides from its own
+   * designation). Absent or null: v2 serves the ensemble as always.
+   */
+  readonly espn_zero?: V2EspnZero | null;
+}
+
+/** What v2 needs of v1's C12 decision (espn-zero.ts espnZeroEstimate's inputs v2 does not own). */
+export interface V2EspnZero {
+  /** ESPN's per-game rate for his other games (null: none). */
+  readonly r_espn: number | null;
+  /** v1's trailing EWM weight mass: v2's own active points are blended at this weight. */
+  readonly w_sum: number;
+  readonly kickoff_ms: number;
+  /**
+   * The clock read v1 decided at: v2 judges `late` at the same instant, so a call that straddles
+   * the inactives time never warns in one model and not the other (absent: v2 reads its clock).
+   */
+  readonly now_ms?: number;
 }
 
 /** Per-position defensive context (the regressed matchup — sib §1 step 6). */
@@ -378,6 +398,11 @@ export interface V2Request {
   readonly params?: V2Params;
   /** The ensemble weight on ESPN's mean (default WEIGHT_ESPN_V2 — plan 07 E1, ADV OBJ-02). */
   readonly weight_espn?: number;
+  /**
+   * Roadmap C17 Stage B: the human-applied `position_cv.<POS>` values (applyTunedOverrides'
+   * `cv_overrides`) every positional CV here reads; absent or null: the shipped CVs.
+   */
+  readonly cv_overrides?: Readonly<Record<string, number>> | null;
   readonly n_sims?: number;
   readonly clock: Clock;
   readonly rng: Rng;
@@ -424,6 +449,19 @@ export interface V2PlayerDetail {
   readonly trace?: V2Trace;
   /** Why no v2 projection was made (position not modelled, no game history, no team). */
   readonly skipped: string | null;
+  /** Roadmap C12: the override v2 applied (V2Target.espn_zero); absent otherwise. */
+  readonly espn_zero?: V2EspnZeroDetail;
+}
+
+/** The C12 override as v2 applied it. */
+export interface V2EspnZeroDetail {
+  readonly p: number;
+  readonly mu_active: number;
+  readonly mean: number;
+  readonly r_espn: number | null;
+  readonly w_sum: number;
+  readonly source: "trailing" | "espn_ros" | "blend";
+  readonly decided_by_ms: number;
 }
 
 /** The turnover model's summary for one player-week. */

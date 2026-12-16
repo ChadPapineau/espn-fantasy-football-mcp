@@ -1,0 +1,7 @@
+# .gitleaksignore — exact gitleaks fingerprints (commit:file:rule:line), never a rule or a path.
+# Both are false positives in commit 3e7e35f: sha256 digests in fixtures/golden/output-neutral.json
+# stored under the key "espn_check_auth", which the default generic-api-key rule read as a key. The
+# commit is pushed and history is never rewritten; the next commit prefixes every digest "sha256:"
+# so the tree no longer matches. Add nothing here that is not a verified, non-secret false positive.
+3e7e35fc99f70bd5697b87730ec31d7e9419883c:fixtures/golden/output-neutral.json:generic-api-key:22
+3e7e35fc99f70bd5697b87730ec31d7e9419883c:fixtures/golden/output-neutral.json:generic-api-key:42

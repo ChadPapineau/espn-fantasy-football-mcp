@@ -18,6 +18,7 @@
 // `vacated × f[position, team context][role]` (cascade-priors/predict.ts) instead of the affinity
 // heuristic; the team-evidence blend, the cap at the vacated share and everything downstream are
 // unchanged. Without `priors` (or for a QB) the v1 path below runs exactly as before.
+import { SCORING_PERIOD_MAX } from "../../config/weeks.js";
 import type { Clock } from "../clock.js";
 import { auditIr, type RosterSeat } from "../league/roster.js";
 import { slotClassOf, slotNameOf } from "../league/slots.js";
@@ -344,7 +345,11 @@ export function redistribute(
 
 /** E7. Throws AnalyticsError `invalid_request` on malformed bounds. */
 export async function analyzeInjuryCascade(req: CascadeRequest): Promise<CascadeOutcome> {
-  ensure(req.weeks.length >= 1 && req.weeks.length <= 22, "horizon weeks out of range", "weeks");
+  ensure(
+    req.weeks.length >= 1 && req.weeks.length <= SCORING_PERIOD_MAX,
+    "horizon weeks out of range",
+    "weeks",
+  );
   ensure(req.teammates.length <= 40, "too many teammates", "player");
   ensure(
     Number.isFinite(req.team_games_without) && req.team_games_without >= 0,

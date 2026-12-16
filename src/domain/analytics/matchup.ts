@@ -16,6 +16,13 @@
 // live or final player; an empty seat only when an unlocked eligible reserve can fill it). ESPN's
 // own live win probability is the labelled cross-check, never an input. Pure: clock, rng and
 // pacer injected.
+// Roadmap C35 Stage 1 (design §4): `opponent_lineup: true` (default off; no tool asks yet) adds the
+// opponent's lineup as set against his best (opponent-lineup.ts) — both P(win) numbers from the same
+// Monte-Carlo paths as `p_win` (the other lineup's extra players appended to the copula on their own
+// stream, so `p_win` and every existing field stay bit-identical when the same paths complete), the
+// means, the signed points at risk and the seat issues. Off, nothing below changes. The extra draws
+// add per-path work on the same CPU deadline: under a real-clock cut, fewer paths can complete than
+// with the option off (Stage 2 must budget for that before it serves the field).
 // Ported from sibling @e70c47b (src/domain/analytics/matchup.ts: distQuantile, cholesky, the copula
 // sampler, the interval shift), adapted: ESPN slots and locks, live conditioning, cooperative MC.
 import type { Clock, Rng } from "../clock.js";
@@ -28,12 +35,14 @@ import { loopPacer, runCooperative, type Pacer } from "./cooperative.js";
 import { AnalyticsError, ensure, ensurePlayers } from "./errors.js";
 import { type AnyStamp, collectInputs, mergeInputs, newestAsOf } from "./inputs.js";
 import { bestLineup, type LineupPlayer } from "./lineup.js";
+import { readOpponentLineup, type OpponentLineupRead } from "./opponent-lineup.js";
 import { clamp, normalCdf, normalDist, normalDraw, round, sigmaOf } from "./math.js";
 import { rho, type TotalMember } from "./totals.js";
 import type {
   Assumption,
   InputFreshness,
   MatchupWinData,
+  OpponentLineupReading,
   Rec,
   RecSubject,
   WinProbMethod,
@@ -109,6 +118,21 @@ export interface MatchupWinRequest {
    * matchup-multiweek-prior-points-ignored). Null / absent: the week is the whole period.
    */
   readonly banked?: { readonly me: number; readonly opponent: number } | null;
+  /**
+   * Roadmap C35: also read the opponent's lineup as set against his best (`data.opponent_lineup`,
+   * `opponent_lineup_notes`). Default off; off, the outcome is byte-identical to a call without it.
+   * On, every other field is too as long as the Monte Carlo run completes the same paths: with an
+   * injected deterministic pacer, or when no CPU deadline cuts it. Under a real-clock deadline
+   * (`loopPacer(clock)` with `deadline_ms`) the other lineup's extra draws cost CPU time, so fewer
+   * paths can finish and `p_win`, `completed_paths`, `partial` and the `partial:` warning can differ
+   * from the option-off call. No tool passes this option yet (Stage 2 must budget for it first).
+   */
+  readonly opponent_lineup?: boolean;
+  /**
+   * Roadmap C35: the week's pro games were read, so a `bye` game state means no game (the seat
+   * issue `no_game`). Default false: an unread schedule is not a bye.
+   */
+  readonly schedule_known?: boolean;
 }
 
 /** E3 `pre` / `live`'s outcome. */
@@ -122,6 +146,17 @@ export interface MatchupWinOutcome {
   /** Paths completed (0 for `method: normal`). */
   readonly completed_paths: number;
   readonly warnings: readonly string[];
+  /**
+   * Roadmap C35, only with `opponent_lineup: true`: the reading's own warnings and assumptions, kept
+   * apart so `warnings` and `rec.assumptions` stay byte-identical (Stage 2 decides how they are
+   * served), and the paths of a separate run of the other lineup when `p_win`'s own run was skipped
+   * (null when it was not needed).
+   */
+  readonly opponent_lineup_notes?: {
+    readonly warnings: readonly string[];
+    readonly assumptions: readonly Assumption[];
+    readonly alt_completed_paths: number | null;
+  };
 }
 
 /**
@@ -308,6 +343,12 @@ export function canMove(p: MatchupPlayer, nowMs: number): boolean {
   return t === null || !Number.isFinite(t) || t > nowMs;
 }
 
+/** Roadmap C35: a player whose `lock_at` has passed (game state not read). */
+function lockTimePassed(p: MatchupPlayer, nowMs: number): boolean {
+  const t = p.player.lock_at === null ? null : Date.parse(p.player.lock_at);
+  return t !== null && Number.isFinite(t) && t <= nowMs;
+}
+
 /**
  * My starting seats that can still change (plan 07 E3 `actionable_slots`; sib research 05 §11
  * pitfall "a live update cannot be acted on for locked slots"): an occupied seat whose occupant can
@@ -473,10 +514,33 @@ export async function analyzeMatchupWin(req: MatchupWinRequest): Promise<Matchup
   const cdf = (x: number): number => (sd === 0 ? (x > 0 ? 1 : x < 0 ? 0 : 0.5) : normalCdf(x / sd));
   const pNormal = cdf(dMu);
 
+  // roadmap C35 (opt-in): the opponent's other lineup — pre: as set; live: his best
+  const olRead =
+    req.opponent_lineup === true
+      ? readOpponentLineup({
+          roster: req.roster,
+          opponent,
+          // live facts unread: game states are not known either, so only ESPN's lock and the
+          // lock time hold a player (an unread `in` / `final` state is not trusted)
+          held:
+            mode === "live"
+              ? conditioned
+                ? (p) => !canMove(p, nowMs)
+                : (p) => p.player.locked || lockTimePassed(p, nowMs)
+              : (p) => p.player.locked,
+          schedule_known: req.schedule_known === true,
+        })
+      : null;
+  const alt = olRead === null ? null : altLineupOf(olRead, mode, theirs, scoring, nowMs);
+
   // Monte Carlo over the copula of the unfinished players (finished ones are constants)
   let pWin = pNormal;
   let completed = 0;
   let partial = false;
+  /** The alternate lineup's P(win) (C35 only); the closed form unless a run below replaces it. */
+  let pAlt = alt === null ? null : altNormal(mine, alt.contribs, carry);
+  let altCompleted: number | null = null;
+  const altWarnings: string[] = [];
   const open = [...mine, ...theirs].filter((c) => c.status !== "final");
   if (method === "mc" && open.length > 0 && sd > 0) {
     const constM =
@@ -491,33 +555,79 @@ export async function analyzeMatchupWin(req: MatchupWinRequest): Promise<Matchup
     const stream = req.rng.fork(`matchup:${mode}`);
     const eps = new Float64Array(k);
     let wins = 0;
+    // C35: the other lineup's total on the same paths — its shared players' draws, its extra
+    // players' draws (appended to the copula on their own stream); `m` and `o` are untouched
+    const extra =
+      alt === null
+        ? null
+        : extraSampler(
+            open,
+            alt,
+            req.rng.fork(`matchup:${mode}:opp-alt`),
+            (banked?.opponent ?? 0) + finalSum(alt.contribs),
+          );
+    let winsAlt = 0;
     const run = await runCooperative(
       n,
-      () => {
-        for (let i = 0; i < k; i++) eps[i] = normalDraw(stream);
-        let m = constM;
-        let o = constO;
-        for (let i = 0; i < k; i++) {
-          const row = l[i] ?? [];
-          let z = 0;
-          for (let j = 0; j <= i; j++) z += (row[j] ?? 0) * (eps[j] ?? 0);
-          const c = open[i];
-          if (c === undefined) continue;
-          const x = drawOf(c, normalCdf(z));
-          if (c.side === "me") m += x;
-          else o += x;
-        }
-        wins += m > o ? 1 : m === o ? 0.5 : 0;
-      },
+      extra === null
+        ? () => {
+            for (let i = 0; i < k; i++) eps[i] = normalDraw(stream);
+            let m = constM;
+            let o = constO;
+            for (let i = 0; i < k; i++) {
+              const row = l[i] ?? [];
+              let z = 0;
+              for (let j = 0; j <= i; j++) z += (row[j] ?? 0) * (eps[j] ?? 0);
+              const c = open[i];
+              if (c === undefined) continue;
+              const x = drawOf(c, normalCdf(z));
+              if (c.side === "me") m += x;
+              else o += x;
+            }
+            wins += m > o ? 1 : m === o ? 0.5 : 0;
+          }
+        : () => {
+            for (let i = 0; i < k; i++) eps[i] = normalDraw(stream);
+            let m = constM;
+            let o = constO;
+            let oAlt = extra.constO;
+            for (let i = 0; i < k; i++) {
+              const row = l[i] ?? [];
+              let z = 0;
+              for (let j = 0; j <= i; j++) z += (row[j] ?? 0) * (eps[j] ?? 0);
+              const c = open[i];
+              if (c === undefined) continue;
+              const x = drawOf(c, normalCdf(z));
+              if (c.side === "me") m += x;
+              else o += x;
+              if (extra.shared[i] === true) oAlt += x;
+            }
+            oAlt += extra.draw(eps);
+            wins += m > o ? 1 : m === o ? 0.5 : 0;
+            winsAlt += m > oAlt ? 1 : m === oAlt ? 0.5 : 0;
+          },
       { pacer: req.pacer ?? loopPacer(req.clock), deadlineMs: req.deadline_ms },
     );
     completed = run.completed;
     partial = run.partial;
     if (completed > 0) pWin = wins / completed;
+    if (completed > 0 && extra !== null) pAlt = winsAlt / completed;
     if (partial)
       warnings.push(`partial: ${String(completed)} of ${String(n)} paths before the CPU deadline`);
   } else if (method === "mc" && (open.length === 0 || sd === 0)) {
     assumptions.push(A("no score left to draw: the result is decided", "a stat correction"));
+    // C35: p_win's run was skipped, but the other lineup can still have a score left to draw
+    if (alt !== null) {
+      const own = await altOnlyRun(req, mine, alt, n, carry);
+      if (own !== null) {
+        pAlt = own.p;
+        altCompleted = own.completed;
+        if (own.partial)
+          altWarnings.push(
+            `opponent lineup partial: ${String(own.completed)} of ${String(n)} paths of the other lineup's own run before the CPU deadline`,
+          );
+      }
+    }
   }
 
   // the interval: projection-mean error over the unfinished share of both lineups, on the number
@@ -624,6 +734,20 @@ export async function analyzeMatchupWin(req: MatchupWinRequest): Promise<Matchup
     no_move: true,
     log_id: null,
   };
+  const ol =
+    olRead === null || alt === null
+      ? null
+      : opponentLineupReading(
+          olRead,
+          alt,
+          mode,
+          pWin,
+          pAlt ?? pWin,
+          mo.mu_o,
+          theirs,
+          scoring,
+          nowMs,
+        );
   return {
     data: {
       mode,
@@ -641,9 +765,228 @@ export async function analyzeMatchupWin(req: MatchupWinRequest): Promise<Matchup
       actionable_slots: actionable,
       rec,
       inputs,
+      ...(ol === null ? {} : { opponent_lineup: ol.reading }),
     },
     partial: partial || !conditioned,
     completed_paths: completed,
     warnings,
+    ...(ol === null
+      ? {}
+      : {
+          opponent_lineup_notes: {
+            warnings: [...ol.warnings, ...altWarnings],
+            assumptions: ol.assumptions,
+            alt_completed_paths: altCompleted,
+          },
+        }),
+  };
+}
+
+// --- roadmap C35: the opponent's other lineup (opt-in) ---------------------------------------------
+
+/** The lineup E3 does not score `p_win` against (pre: as set; live: his best), as contributions. */
+interface AltLineup {
+  readonly contribs: readonly Contribution[];
+  /** Its players not in `p_win`'s opponent lineup (unfinished and finished). */
+  readonly extras: readonly Contribution[];
+  readonly ids: ReadonlySet<number>;
+}
+
+function altLineupOf(
+  read: OpponentLineupRead,
+  mode: "pre" | "live",
+  theirs: readonly Contribution[],
+  scoring: "pre" | "live",
+  nowMs: number,
+): AltLineup {
+  const mainIds = new Set(theirs.map((c) => c.player_id));
+  const byId = new Map(theirs.map((c) => [c.player_id, c] as const));
+  const players = mode === "pre" ? read.set : read.best;
+  const contribs = players.map(
+    (p) => byId.get(p.player.player_id) ?? contributionOf(p, "opp", scoring, nowMs),
+  );
+  return {
+    contribs,
+    extras: contribs.filter((c) => !mainIds.has(c.player_id)),
+    ids: new Set(contribs.map((c) => c.player_id)),
+  };
+}
+
+const finalSum = (cs: readonly Contribution[]): number =>
+  cs.filter((c) => c.status === "final").reduce((s, c) => s + c.so_far, 0);
+
+/** The closed-form P(win) of my lineup against `theirs`, with the carried margin. */
+function altNormal(
+  mine: readonly Contribution[],
+  theirs: readonly Contribution[],
+  carry: number,
+): number {
+  const mo = liveMoments(mine, theirs);
+  const sd = Math.sqrt(Math.max(0, mo.v_m + mo.v_o - 2 * mo.cov));
+  const d = mo.mu_m - mo.mu_o + carry;
+  return sd === 0 ? (d > 0 ? 1 : d < 0 ? 0 : 0.5) : normalCdf(d / sd);
+}
+
+/**
+ * The other lineup's draws on `p_win`'s paths: which of `open` it shares, and its unfinished extra
+ * players drawn from the copula over `open` + extras. Cholesky rows are row-local, so the extra rows
+ * of the joint factor correlate the extras with today's draws without touching them.
+ */
+function extraSampler(
+  open: readonly Contribution[],
+  alt: AltLineup,
+  stream: Rng,
+  constO: number,
+): {
+  readonly constO: number;
+  readonly shared: readonly boolean[];
+  readonly draw: (eps: Float64Array) => number;
+} {
+  const k = open.length;
+  const extras = alt.extras.filter((c) => c.status !== "final");
+  const kx = extras.length;
+  const all = [...open, ...extras];
+  const l =
+    kx === 0
+      ? []
+      : cholesky(all.map((a) => all.map((b) => (a === b ? 1 : rho(memberOf(a), memberOf(b))))));
+  const epsX = new Float64Array(kx);
+  return {
+    constO,
+    shared: open.map((c) => c.side === "opp" && alt.ids.has(c.player_id)),
+    draw: (eps) => {
+      let o = 0;
+      for (let e = 0; e < kx; e++) epsX[e] = normalDraw(stream);
+      for (let e = 0; e < kx; e++) {
+        const row = l[k + e] ?? [];
+        let z = 0;
+        for (let j = 0; j < k; j++) z += (row[j] ?? 0) * (eps[j] ?? 0);
+        for (let j = 0; j <= e; j++) z += (row[k + j] ?? 0) * (epsX[j] ?? 0);
+        const c = extras[e];
+        if (c !== undefined) o += drawOf(c, normalCdf(z));
+      }
+      return o;
+    },
+  };
+}
+
+/**
+ * The other lineup's own run when `p_win`'s was skipped (nothing of mine or his set lineup left to
+ * draw): its unfinished players on stream `matchup:<mode>:opp-alt-only`; null when it has nothing
+ * to draw either (the closed form stands).
+ */
+async function altOnlyRun(
+  req: MatchupWinRequest,
+  mine: readonly Contribution[],
+  alt: AltLineup,
+  n: number,
+  carry: number,
+): Promise<{ p: number; completed: number; partial: boolean } | null> {
+  const mo = liveMoments(mine, alt.contribs);
+  const sd = Math.sqrt(Math.max(0, mo.v_m + mo.v_o - 2 * mo.cov));
+  const open = [...mine, ...alt.contribs].filter((c) => c.status !== "final");
+  if (open.length === 0 || sd === 0) return null;
+  const constM = carry + finalSum(mine);
+  const constO = finalSum(alt.contribs);
+  const l = cholesky(
+    open.map((a) => open.map((b) => (a === b ? 1 : rho(memberOf(a), memberOf(b))))),
+  );
+  const stream = req.rng.fork(`matchup:${req.mode}:opp-alt-only`);
+  const eps = new Float64Array(open.length);
+  let wins = 0;
+  const run = await runCooperative(
+    n,
+    () => {
+      for (let i = 0; i < open.length; i++) eps[i] = normalDraw(stream);
+      let m = constM;
+      let o = constO;
+      for (let i = 0; i < open.length; i++) {
+        const row = l[i] ?? [];
+        let z = 0;
+        for (let j = 0; j <= i; j++) z += (row[j] ?? 0) * (eps[j] ?? 0);
+        const c = open[i];
+        if (c === undefined) continue;
+        const x = drawOf(c, normalCdf(z));
+        if (c.side === "me") m += x;
+        else o += x;
+      }
+      wins += m > o ? 1 : m === o ? 0.5 : 0;
+    },
+    { pacer: req.pacer ?? loopPacer(req.clock), deadlineMs: req.deadline_ms },
+  );
+  if (run.completed === 0) return null;
+  return { p: wins / run.completed, completed: run.completed, partial: run.partial };
+}
+
+/**
+ * `data.opponent_lineup` and its notes: the two numbers placed by mode (pre: `p_win` is against
+ * his best; live: against his set lineup), the means, the signed points at risk over the players
+ * the lineups do not share, the seat issues.
+ */
+function opponentLineupReading(
+  read: OpponentLineupRead,
+  alt: AltLineup,
+  mode: "pre" | "live",
+  pWin: number,
+  pAlt: number,
+  muMain: number,
+  theirs: readonly Contribution[],
+  scoring: "pre" | "live",
+  nowMs: number,
+): { reading: OpponentLineupReading; warnings: string[]; assumptions: Assumption[] } {
+  const muAlt = liveMoments([], alt.contribs).mu_o;
+  const byId = new Map([...theirs, ...alt.contribs].map((c) => [c.player_id, c] as const));
+  const contribOf = (p: MatchupPlayer): Contribution =>
+    byId.get(p.player.player_id) ?? contributionOf(p, "opp", scoring, nowMs);
+  const setIds = new Set(read.set.map((p) => p.player.player_id));
+  const bestIds = new Set(read.best.map((p) => p.player.player_id));
+  const gain = read.best.filter((p) => !setIds.has(p.player.player_id)).map(contribOf);
+  const loss = read.set.filter((p) => !bestIds.has(p.player.player_id)).map(contribOf);
+  const lm = liveMoments(gain, loss);
+  const mean = lm.mu_m - lm.mu_o;
+  const sd = Math.sqrt(Math.max(0, lm.v_m + lm.v_o - 2 * lm.cov));
+  const warnings = [...read.warnings];
+  if (mean < -1e-9)
+    warnings.push(
+      !read.legal
+        ? `opponent lineup: points_at_risk is negative (${fmtPoints(mean)}) because his set lineup is not legal (scored as listed)`
+        : read.filled_best > read.filled_set
+          ? `opponent lineup: points_at_risk is negative (${fmtPoints(mean)}): his best lineup fills a seat the set lineup leaves empty, with a negative projection`
+          : `opponent lineup: points_at_risk is negative (${fmtPoints(mean)})`,
+    );
+  const assumptions: Assumption[] = [
+    A(
+      "p_win_vs_set is his lineup as set now, if he changes nothing; early in the week it may be last week's carried over",
+      "the opponent edits his lineup",
+    ),
+    A(
+      "the two P(win) numbers are not ordered: the two lineups' spreads differ",
+      "the lineups' spreads are equal",
+    ),
+  ];
+  if (mode === "pre")
+    assumptions.push(
+      A(
+        "the opponent starts his highest-projected legal lineup (locks respected)",
+        "opponent_lineup.set_is_best is false",
+      ),
+    );
+  const pre = mode === "pre";
+  return {
+    reading: {
+      p_win_vs_set: round(pre ? pAlt : pWin),
+      p_win_vs_best: round(pre ? pWin : pAlt),
+      mu_set: round(pre ? muAlt : muMain),
+      mu_best: round(pre ? muMain : muAlt),
+      points_at_risk: {
+        mean: round(mean),
+        p10: round(mean - Z90 * sd),
+        p90: round(mean + Z90 * sd),
+      },
+      set_is_best: read.set_is_best,
+      issues: read.issues,
+    },
+    warnings,
+    assumptions,
   };
 }

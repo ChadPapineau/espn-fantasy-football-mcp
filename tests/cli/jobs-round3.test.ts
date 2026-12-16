@@ -463,6 +463,8 @@ describe("the pool's waiver anchor after a working run (jobs-pool-anchor-cached-
     const g = leagueA((s) => {
       const status = { ...(s.status as Record<string, unknown>) };
       delete status.waiverNextExecutionDate;
+      // no last run either: the ET hour is then the only source (with one, the cadence is used)
+      delete status.waiverLastExecutionDate;
       return { ...s, status };
     });
     const r2 = await runtime("2026-10-09T10:00:00.000Z", g);

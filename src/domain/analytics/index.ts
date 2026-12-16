@@ -44,6 +44,7 @@ export {
   type TotalMember,
 } from "./totals.js";
 export {
+  cvKeyOf,
   espnRosLastWeek,
   pActiveOf,
   positionCv,
@@ -55,6 +56,8 @@ export {
   rosWeekValue,
   rosWindow,
   targetOf,
+  tunedPositionCv,
+  type CvOverrides,
   type ImpliedTotal,
   type ProjectedPlayer,
   type ProjectedWeek,
@@ -83,12 +86,25 @@ export {
   type StandingRow,
 } from "./lineup.js";
 export {
+  decidedGames,
+  inferMedianLeague,
+  medianOutcomes,
+  medianState,
+  MEDIAN_GAME_MODES,
+  playedMedianResults,
+  type MedianGameMode,
+  type MedianInference,
+  type MedianState,
+  type MedianVerdict,
+} from "./median.js";
+export {
   bracketOrder,
   simulateSeason,
   tiebreakChain,
   type PlayedGame,
   type PlayoffRound,
   type ScheduledGame,
+  type SeasonPathProbe,
   type SeasonSimOutcome,
   type SeasonSimRequest,
   type SeasonTeam,
@@ -154,3 +170,24 @@ export {
   spearman,
   zeroDist,
 } from "./math.js";
+export {
+  STATUS_CALIBRATION_MIN_PAIRS,
+  STATUS_FLAG_ALPHA,
+  STATUS_REPORT_MAX_AGE_MS,
+  binomialUpperTail,
+  eligibleStatusPair,
+  espnStatusOrdinal,
+  latestPractice,
+  nflTeamDisagrees,
+  officialReport,
+  officialStatusOrdinal,
+  rateOf,
+  statusDisagreement,
+  statusFindings,
+  statusSystemFlag,
+  teamFindings,
+  type RateSummary,
+  type StatusAgreement,
+  type StatusPair,
+  type StatusSummary,
+} from "./integrity-status.js";

@@ -12,13 +12,19 @@
 // Cooperative batches under the CPU deadline (plan 01 §1.1). Phase 3 (plan 10 C4; additive):
 // `rankFinalStandings` applies the same chain once to a finished season. Stage C round 3: the
 // deterministic clinch and the cutoff's wins gap read the standings as the chain does — win % with a
-// tie as half a win, and the chain itself once no game remains. Pure. New here.
+// tie as half a win, and the chain itself once no game remains. Roadmap C25 Stage 1 (design C25
+// §2.1; changelog §R21, R21-1): behind request fields no tool sets by default — `median` adds one
+// result against the league median per remaining regular period to W/L/T only (never PF/PA, never
+// the H2H results), the clinch bound counts those periods, and `SeasonTeam.games_played` replaces
+// W+L+T as the games the weekly model divides by (a median league's standings count two results per
+// week). Absent, every output is byte-identical. Pure. New here.
 import type { Clock, Rng } from "../clock.js";
 import type { SeedingMode } from "../../config/schema.js";
 import type { Week } from "../league/types.js";
 import { SEEDING, Z90 } from "./constants.js";
 import { loopPacer, runCooperative, SLICE_CPU_MS, type Pacer } from "./cooperative.js";
 import { ensure } from "./errors.js";
+import { medianOutcomes } from "./median.js";
 import { type AnyStamp, collectInputs, mergeInputs, newestAsOf } from "./inputs.js";
 import { normalDist, normalDraw, round } from "./math.js";
 import {
@@ -41,6 +47,12 @@ export interface SeasonTeam {
   readonly ties: number;
   readonly points_for: number;
   readonly points_against: number;
+  /**
+   * Roadmap C25: the decided games the weekly model divides points for by (season mean, shrink
+   * weight, pooled σ); absent → wins + losses + ties. Set from the decided H2H games when the
+   * standings count median results too (two results a week), so the mean is not halved.
+   */
+  readonly games_played?: number;
   /**
    * The team's weekly lineup total from E1 (mean, sd); null → the cold-start model. `mean_sd`: the
    * posterior sd of `mu` itself, drawn once per path (seasonFit.ts sets it for an E1 prior updated
@@ -111,6 +123,30 @@ export interface SeasonSimRequest {
   readonly deadline_ms?: number | null;
   readonly stamps?: readonly AnyStamp[];
   readonly inputs?: readonly InputFreshness[];
+  /**
+   * Roadmap C25: the weekly game against the league median. Enabled → every remaining regular
+   * period gives each team one more result (top half of the period's scores +1 W, the rest +1 L, a
+   * tie on the boundary +1 T), counted in W/L/T only; absent or disabled → none (today's model).
+   */
+  readonly median?: { readonly enabled: boolean };
+  /**
+   * Test hook: called after each path's base-variant aggregates (before ranking). Never set by a
+   * tool; it reads the arrays and must not keep them.
+   */
+  readonly probe?: (path: SeasonPathProbe) => void;
+}
+
+/** What `SeasonSimRequest.probe` sees of one path (team order is `teams`'). */
+export interface SeasonPathProbe {
+  readonly wins: Float64Array;
+  readonly losses: Float64Array;
+  readonly ties: Float64Array;
+  readonly pf: Float64Array;
+  readonly pa: Float64Array;
+  /** The remaining games' sampled scores (home, away) after any forced swap, in `remaining` order. */
+  readonly scores: Float64Array;
+  /** The H2H winner of each remaining game: 0 home, 1 away, 2 tie. */
+  readonly winners: Int8Array;
 }
 
 /** The simulator's outcome. */
@@ -128,6 +164,17 @@ export interface SeasonSimOutcome {
    * (E6's ΔU: Stage C finding trade-locked-week-counted).
    */
   readonly marginal_weeks: number;
+  /**
+   * Roadmap C25: the median game as simulated (not served): the remaining regular periods that gave
+   * a median result, and whether any of them drew a score for a team without a game. Absent when
+   * the median game is off.
+   */
+  readonly median?: {
+    readonly periods: readonly number[];
+    readonly drawn_slots: number;
+    readonly odd_n: boolean;
+    readonly multi_week: boolean;
+  };
 }
 
 // --- tiebreak chains (research 05 §2.1) ---------------------------------------------------------------
@@ -574,7 +621,7 @@ function models(
   const mu = new Float64Array(n);
   const sigma = new Float64Array(n);
   const meanSd = new Float64Array(n);
-  const games = req.teams.map((t) => t.wins + t.losses + t.ties);
+  const games = req.teams.map((t) => t.games_played ?? t.wins + t.losses + t.ties);
   const totalGames = games.reduce((a, b) => a + b, 0);
   const totalPf = req.teams.reduce((a, t) => a + t.points_for, 0);
   const leagueMean = totalGames > 0 ? totalPf / totalGames : SEEDING.defaultMean;
@@ -646,6 +693,12 @@ export async function simulateSeason(req: SeasonSimRequest): Promise<SeasonSimOu
         (x) => Number.isFinite(x) && x >= 0,
       ),
       "standings must be finite and non-negative",
+      "teams",
+    );
+  for (const t of req.teams)
+    ensure(
+      t.games_played === undefined || (Number.isInteger(t.games_played) && t.games_played >= 0),
+      "games played must be a non-negative integer",
       "teams",
     );
   const me = idx.get(req.me);
@@ -816,6 +869,72 @@ export async function simulateSeason(req: SeasonSimRequest): Promise<SeasonSimOu
     ...remaining.map((g) => g.result),
   ];
 
+  // roadmap C25: the median game. Per remaining regular period, every team's period score: its
+  // remaining game's sampled score, else a decided game's actual score in that period, else a draw
+  // from its weekly model on the "season_median" stream (fixed (period, team) order; the "season"
+  // stream's draws are the same with or without it)
+  const medianOn = req.median?.enabled === true;
+  const medPeriods = medianOn
+    ? [...new Set(remaining.map((g) => g.period))].sort((a, b) => a - b)
+    : [];
+  const medGames = medPeriods.map((p) =>
+    remaining.flatMap((g, gi) => (g.period === p ? [gi] : [])),
+  );
+  const medL = medGames.map((gs) => gs.reduce((m, gi) => Math.max(m, remaining[gi]?.L ?? 1), 1));
+  // per period × team: NaN → sampled from a game or drawn; else the decided score
+  const medFixed = new Float64Array(medPeriods.length * n).fill(Number.NaN);
+  // per period × team: the draw slot index, −1 when the team has a score another way
+  const medSlot = new Int32Array(medPeriods.length * n).fill(-1);
+  let medDraws = 0;
+  medPeriods.forEach((p, pi) => {
+    const inGame = new Set(medGames[pi]?.flatMap((gi) => [remaining[gi]?.h, remaining[gi]?.a]));
+    for (const g of req.played) {
+      if (g.period !== p) continue;
+      const h = idx.get(g.home) ?? 0;
+      const a = idx.get(g.away) ?? 0;
+      if (!inGame.has(h)) medFixed[pi * n + h] = g.home_points;
+      if (!inGame.has(a)) medFixed[pi * n + a] = g.away_points;
+    }
+    for (let i = 0; i < n; i++)
+      if (!inGame.has(i) && Number.isNaN(rd(medFixed, pi * n + i)))
+        medSlot[pi * n + i] = medDraws++;
+  });
+  const zmed = new Float64Array(medDraws);
+  const medStream = medDraws > 0 ? req.rng.fork("season_median") : null;
+  const gameScores = new Float64Array(2 * G);
+  const medScores = new Float64Array(n);
+  const medOut = new Int8Array(n);
+  const winners = new Int8Array(G);
+  if (medianOn && medPeriods.length > 0) {
+    assumptions.push(
+      A(
+        `median game modelled: each of the ${String(medPeriods.length)} remaining regular periods, the top half of the league's scores +1 W, the rest +1 L (W/L only: never points for or against, never the head-to-head tiebreak)`,
+        "the league's median setting is read from ESPN",
+      ),
+    );
+    if (n % 2 === 1)
+      assumptions.push(
+        A(
+          "odd league size: the middle score of a period counts as below the median",
+          "ESPN's odd-size median rule is known",
+        ),
+      );
+    if (medL.some((x) => x > 1))
+      assumptions.push(
+        A(
+          "a multi-week matchup period gives one median result, on the period's total",
+          "ESPN's multi-week median rule is known",
+        ),
+      );
+    if (medDraws > 0)
+      assumptions.push(
+        A(
+          `${String(medDraws)} team-periods without a game drew a median score from the weekly model`,
+          "every team has a game each period",
+        ),
+      );
+  }
+
   const evaluate = (v: Variant): void => {
     wins.set(w0);
     losses.set(l0);
@@ -847,6 +966,8 @@ export async function simulateSeason(req: SeasonSimRequest): Promise<SeasonSimOu
       let sh = gm.L * mOf(gm.h) + rL * sOf(gm.h) * rd(zg, 2 * g);
       let sa = gm.L * mOf(gm.a) + rL * sOf(gm.a) * rd(zg, 2 * g + 1);
       if ((gm.forced === gm.h && sh < sa) || (gm.forced === gm.a && sa < sh)) [sh, sa] = [sa, sh];
+      gameScores[2 * g] = sh;
+      gameScores[2 * g + 1] = sa;
       add(pf, gm.h, sh);
       add(pa, gm.h, sa);
       add(pf, gm.a, sa);
@@ -864,7 +985,31 @@ export async function simulateSeason(req: SeasonSimRequest): Promise<SeasonSimOu
         add(ties, gm.a, 1);
         gm.result.winner = 2;
       }
+      winners[g] = gm.result.winner;
     });
+    medPeriods.forEach((_, pi) => {
+      const L = medL[pi] ?? 1;
+      for (let i = 0; i < n; i++) {
+        const slot = medSlot[pi * n + i] ?? -1;
+        medScores[i] =
+          slot >= 0
+            ? L * mOf(i) + Math.sqrt(L) * sOf(i) * rd(zmed, slot)
+            : rd(medFixed, pi * n + i);
+      }
+      for (const gi of medGames[pi] ?? []) {
+        const gm = remaining[gi];
+        if (gm === undefined) continue;
+        medScores[gm.h] = rd(gameScores, 2 * gi);
+        medScores[gm.a] = rd(gameScores, 2 * gi + 1);
+      }
+      medianOutcomes(medScores, medOut);
+      for (let i = 0; i < n; i++) {
+        const o = medOut[i] ?? 0;
+        add(o > 0 ? wins : o < 0 ? losses : ties, i, 1);
+      }
+    });
+    if (v === "base" && req.probe !== undefined)
+      req.probe({ wins, losses, ties, pf, pa, scores: gameScores, winners });
     const agg: Agg = { n, wins, losses, ties, pf, pa, div, coin, results: resultsAll };
     modes.forEach((mode, mi) => {
       const chain = chains[mi]?.chain ?? [];
@@ -922,6 +1067,7 @@ export async function simulateSeason(req: SeasonSimRequest): Promise<SeasonSimOu
     nSims,
     () => {
       if (uncertainMeans) for (let i = 0; i < n; i++) zm[i] = normalDraw(meanStream);
+      if (medStream !== null) for (let i = 0; i < medDraws; i++) zmed[i] = normalDraw(medStream);
       for (let i = 0; i < 2 * G; i++) zg[i] = normalDraw(stream);
       for (let i = 0; i < zp.length; i++) zp[i] = normalDraw(stream);
       for (let i = 0; i < n; i++) coin[i] = stream.next();
@@ -947,6 +1093,9 @@ export async function simulateSeason(req: SeasonSimRequest): Promise<SeasonSimOu
     results: playedResults,
   };
   const remainingOf = (i: number): number => remaining.filter((g) => g.h === i || g.a === i).length;
+  // the results a team has left: its games, plus one median result per remaining regular period
+  // when the median game is on (a relaxation: the median results are bounded as free wins or losses)
+  const gamesLeft = (i: number): number => remainingOf(i) + medPeriods.length;
   // the standings the ranking reads: wins with a tie as half a win (its win % = this / games)
   const halfWins = (i: number): number => rd(w0, i) + rd(t0, i) / 2;
   const readings: SeasonReading[] = modes.map((mode, mi) => {
@@ -1038,13 +1187,13 @@ export async function simulateSeason(req: SeasonSimRequest): Promise<SeasonSimOu
       if (decided) magic = clinched ? 0 : null;
     }
     if (!decided && mode === "espn_rule" && chain[0] === "win_pct") {
-      const games = (i: number): number => rd(w0, i) + rd(l0, i) + rd(t0, i) + remainingOf(i);
+      const games = (i: number): number => rd(w0, i) + rd(l0, i) + rd(t0, i) + gamesLeft(i);
       const pctAt = (i: number, half: number): number => {
         const g = games(i);
         return g > 0 ? half / g : 0;
       };
       const minPct = (i: number): number => pctAt(i, halfWins(i));
-      const maxPct = (i: number): number => pctAt(i, halfWins(i) + remainingOf(i));
+      const maxPct = (i: number): number => pctAt(i, halfWins(i) + gamesLeft(i));
       const myMax = maxPct(me);
       const adj = divisionAware ? divIds.length - 1 : 0;
       const rivals = Array.from({ length: n }, (_, i) => i).filter((i) => i !== me);
@@ -1056,7 +1205,7 @@ export async function simulateSeason(req: SeasonSimRequest): Promise<SeasonSimOu
         rivals.filter((i) => maxPct(i) >= pctMine - 1e-9).length + adj;
       clinched = reachers(minPct(me)) < P;
       if (!eliminated)
-        for (let m = 0; m <= remainingOf(me); m++)
+        for (let m = 0; m <= gamesLeft(me); m++)
           if (reachers(pctAt(me, halfWins(me) + m)) < P) {
             magic = m;
             break;
@@ -1183,6 +1332,16 @@ export async function simulateSeason(req: SeasonSimRequest): Promise<SeasonSimOu
     partial: run.partial,
     warnings,
     marginal_weeks: remaining.reduce((sum, g) => sum + (g.h === me || g.a === me ? g.L : 0), 0),
+    ...(medianOn
+      ? {
+          median: {
+            periods: medPeriods,
+            drawn_slots: medDraws,
+            odd_n: n % 2 === 1,
+            multi_week: medL.some((x) => x > 1),
+          },
+        }
+      : {}),
     models: new Map(
       req.teams.map((t, i) => [
         t.team_id,

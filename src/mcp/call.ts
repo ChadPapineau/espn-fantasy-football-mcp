@@ -53,6 +53,11 @@ export interface CallPacer extends Pacer {
   batchMs(): number;
   /** Whether the client cancelled this call. */
   cancelled(): boolean;
+  /**
+   * The client's abort signal, when the call has one (roadmap C25 Stage 2: a season-cache waiter
+   * stops waiting on another call's run once its own call is cancelled).
+   */
+  readonly signal?: AbortSignal;
   /** Throws CallCancelled when the client cancelled (before a side effect, a request, a reply). */
   throwIfCancelled(): void;
 }
@@ -147,6 +152,7 @@ export function callPacer(
     batchMs: () => spent,
     cancelled,
     throwIfCancelled,
+    ...(signal === undefined ? {} : { signal }),
   });
 }
 

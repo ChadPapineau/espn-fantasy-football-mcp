@@ -47,7 +47,9 @@ const FX = path.join(ESPN_FIXTURES, "fx-10h");
  * ISO times of a fixed width, and `age_s`, which the fit counts at a fixed width). Lowered only on
  * purpose, with the reason.
  */
-const ROOM_FLOOR = 468;
+const ROOM_FLOOR = 440;
+// 2026-12-09 (§R22): 468 -> 440 for `next_run_basis` (the waiver run time is now labelled stated or
+// inferred; the run ESPN left unstated was inferred wrong by 8 h).
 
 /** The costliest name the schema accepts: 64 code units, each a `"` that serialises to two. */
 const WORST_NAME = bareUntrusted('"'.repeat(64), "player_name");

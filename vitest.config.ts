@@ -48,6 +48,17 @@ export const UNIT_TEST_TIMEOUT_MS = 30_000;
  */
 export const UNIT_MAX_WORKERS = "50%";
 
+/**
+ * The coverage gate's thresholds (plan 05 §7), or none in a CI shard: a shard
+ * (`test:coverage:shard`, EFF_COVERAGE_SHARD=1) holds part of the suite, so its coverage is partial
+ * by design; the thresholds are checked once, on the merged report (`test:coverage:merge`).
+ */
+export function coverageThresholds(env: Readonly<Record<string, string | undefined>>) {
+  return env.EFF_COVERAGE_SHARD === "1" ? undefined : { ...gate.global, ...perFile };
+}
+
+const thresholds = coverageThresholds(process.env);
+
 export default defineConfig({
   test: {
     environment: "node",
@@ -84,7 +95,7 @@ export default defineConfig({
       exclude: gate.exclude,
       reporter: ["text", "json-summary", "json", "html"],
       reportsDirectory: "coverage",
-      thresholds: { ...gate.global, ...perFile },
+      ...(thresholds === undefined ? {} : { thresholds }),
     },
   },
 });

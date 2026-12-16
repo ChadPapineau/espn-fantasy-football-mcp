@@ -7,3 +7,4 @@ export * from "./roster.js";
 export * from "./schedule.js";
 export * from "./rules.js";
 export * from "./seeding.js";
+export * from "./integrity.js";
