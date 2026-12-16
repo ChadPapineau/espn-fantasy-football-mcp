@@ -136,9 +136,14 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
   byte-identical (ruling R21-1; the goldens pass unchanged).
 - **Yahoo port P1: `eff doctor` row 2's fix for a bad local-scope Claude Code entry** now says to re-run
   `eff print-config` in that folder with `--scope local` (a user-scope replacement would not reach it),
-  and a `projects` key in Claude Desktop's config is no longer read (Desktop has no local scope). CLI
-  text only. `tests/cli/doctor-local-scope.test.ts` runs the sibling's local-scope cases against
-  doctor's session model.
+  and a `projects` key in Claude Desktop's config no longer counts as a registration (Desktop has no
+  local scope). Row 3's cookie check and `eff uninstall` still read the env blocks under that key and
+  name them as a place Desktop never reads: a cookie there is plaintext on disk all the same (plan 03
+  §5 #3). `eff uninstall` says each such project record once, with the cookie note (the file's backups
+  and history may keep it) when the entry holding it is this server's. The first version of this
+  change, `59b6c16`, had stopped reading those blocks; fixed in `4893eef` and `a277554`. CLI text only.
+  `tests/cli/doctor-local-scope.test.ts` runs the sibling's local-scope cases against doctor's session
+  model.
 - **Yahoo port P1: the two-process publish test is deterministic.** The child holds the job lock until
   the parent has made its attempt (a `release` line on stdin, bounded at 60 s), so a slow start on a
   loaded shard can no longer let both publish. An audit with every fast-check property disabled found

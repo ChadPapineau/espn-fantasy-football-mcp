@@ -38,7 +38,7 @@ changes tool output (a new field); the owner merged it to `main` as an in-season
 `tests/mcp/waivers-budget-room.test.ts` went 468 → 440 for the field. Skills still say "after `next_run_at`":
 the Lane 2 round should add "if `next_run_basis` is not `status`, say the time is a guess".
 
-## ▶ NEXT STEP — the rulings of 2026-12-09 (§R21) and release v0.1.0: `v0.1.0` tagged on `main`; next: the output-neutral stages of the roadmap items and the Yahoo season-fresh port, then one batched Lane 2 round in the off-season
+## ▶ NEXT STEP — the rulings of 2026-12-09 (§R21) and release v0.1.0: `v0.1.0` tagged on `main`; the roadmap's output-neutral stages and the Yahoo port's batch P1 on `main`; next: the Yahoo season-fresh port (batch P2) before the 2027 preseason and one batched Lane 2 round in the off-season
 
 **Orchestrator, 2026-12-09, early morning ET.** The owner ruled §R21 (`docs/plan/changelog.md`):
 
@@ -219,6 +219,18 @@ output-neutral stage that can land under R21-1, and their output changes wait fo
   `docs/scratch/parked/yahoo-p1-lineup-ties.patch` for the batched round. Full local gate green (16 040
   unit tests with the goldens, 230 process tests). Open for the owner: whether doctor row 13 should count
   only the servers sharing a session with this one (the sibling's narrower count).
+- 2026-12-15: Yahoo P1 on `main`: fast-forwarded `20983ca` → `12a6349` with CI green on that sha on
+  `build/yahoo-p1` (`ci` 48723229780, `docs` 48723229835, `secrets` 48723229919). Then a regression in
+  P1's doctor change, from a verifier's minor note: `59b6c16` stopped reading env blocks under Claude
+  Desktop's `projects` key, so doctor row 3 and `eff uninstall` no longer reported a cookie pasted there
+  (plan 03 §5 #3 checks secrecy over all entries). `4893eef` reads them again for secrecy only
+  (`EnvBlock.desktopProjects`: still no registration); two adversarial reviews passed it with minor
+  notes, and `a277554` takes them: uninstall's cookie note again for an entry of ours there (the file's
+  backups and history may keep the cookie), each project record said once, the rename from `unread`,
+  and tests that pin the exact lines, two records and `cookieIn`'s directory guard (eight mutants, each
+  red). Left as before `59b6c16`: only the first 1,000 `projects` records are read, and a cookie-shaped
+  directory name can pass the output redaction the same way in Claude Code's local-scope lines. CLI
+  only. The runtime clone is still at `7899a4e`; its rebuild waits for the owner's OK.
 
 **The Yahoo season-fresh port (R21-4; the companion reuse plan).** Batch P2, the off-season "season-fresh
 core", before the 2027 preseason: the game calendar and season model (preseason, regular, postseason and
@@ -236,10 +248,15 @@ step, kickoff warnings and any new status or warning text are output changes and
      48263837286) and the GitHub Release `v0.1.0` published with `espn-fantasy-football-mcp-0.1.0.tgz` and
      `espn-fantasy-football-mcp-0.1.0.tgz.sha256` (the checksum verifies). Its notes are the section's lead and the
      link to the full section (the section is over GitHub's limit).
-  2. The output-neutral stages of C12, C17, C25, C35 and C7, and the Yahoo port's batch P2, each with golden
-     or snapshot tests that hold every tool result and `tools/list` byte-identical (R21-1).
+  2. ✅ The output-neutral stages of C12, C17, C25, C35 and C7 (`main` at `fe4a73f`, 2026-12-10) and the
+     Yahoo port's batch P1 (on `main` from 2026-12-15; the lineup tie fix parked for item 3's round), each
+     with golden or snapshot tests that hold every tool result and `tools/list` byte-identical (R21-1).
+     Still to come under R21-1: the Yahoo port's batch P2 (the season-fresh core), before the 2027
+     preseason.
   3. In the off-season, the one batched Lane 2 round on both models (R21-3; about $575 with judges at round
-     10's rates), after the output changes it covers have landed on the build branch.
+     10's rates), after the output changes it covers have landed on the build branch (among them
+     `docs/scratch/parked/yahoo-p1-lineup-ties.patch`, R21-5's Skill rules, and the deferred stages of the
+     roadmap items).
 - **Still open from §R20 (the note below):** the owner's upload of the chat plugin, the phone-delivery
   choice (Remote Control) and the autopilot's times; the owner's own items listed there.
 
