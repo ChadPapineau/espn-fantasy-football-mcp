@@ -2,7 +2,15 @@
 // changes; --dry-run lists; --yes deletes BOTH credential stores (an in-memory keyring here) and our
 // files by exact name, keeps files that are not ours, exports the recommendation log as a NEW 0600
 // JSON file first, never edits a client config, and prints the manual steps.
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
@@ -15,6 +23,7 @@ import {
   executePurge,
   manualSteps,
   purgePlan,
+  selfUpdatePurgePlan,
   uninstall,
 } from "../../src/cli/uninstall.js";
 import { createTerminalPrompt } from "../../src/cli/prompt.js";
@@ -156,6 +165,56 @@ describe("uninstall", () => {
     expect(r.kept).toContain(sb.cacheDir);
     expect(purgePlan(path.join(sb.dir, "none"), [], [])).toEqual([]);
     expect(manualSteps("/h").join("\n")).toContain("npm uninstall -g espn-fantasy-football-mcp");
+  });
+  // failure-path review M3 (2026-12-15): the self-update work dir outlived `eff uninstall`, and the
+  // cache dir with it
+  it("the self-update work dir is one private tree of ours: removed whole with the cache; kept when it is not ours", () => {
+    sb = sandbox({ create: true });
+    const work = path.join(sb.cacheDir, "self-update");
+    mkdirSync(path.join(work, "home", ".npm"), { recursive: true, mode: 0o700 });
+    mkdirSync(path.join(work, "stage-bbbbbbb-1-2", "dist"), { recursive: true });
+    for (const f of ["HOLD", "lock", "APPLYING"])
+      writeFileSync(path.join(work, f), "x", { mode: 0o600 });
+    expect(selfUpdatePurgePlan(sb.cacheDir)).toEqual([{ path: work, action: "rmtree" }]);
+    const r = executePurge([
+      ...selfUpdatePurgePlan(sb.cacheDir),
+      ...purgePlan(sb.cacheDir, [], []),
+    ]);
+    expect(r.removed).toContain(work);
+    expect(existsSync(sb.cacheDir)).toBe(false);
+    // not ours: a symlink to somewhere else, or a directory others can read
+    sb.cleanup();
+    sb = sandbox({ create: true });
+    const elsewhere = path.join(sb.dir, "elsewhere");
+    mkdirSync(elsewhere, { mode: 0o700 });
+    writeFileSync(path.join(elsewhere, "keep.txt"), "x");
+    symlinkSync(elsewhere, path.join(sb.cacheDir, "self-update"));
+    expect(selfUpdatePurgePlan(sb.cacheDir)).toMatchObject([{ action: "keep" }]);
+    executePurge(selfUpdatePurgePlan(sb.cacheDir));
+    expect(readdirSync(elsewhere)).toEqual(["keep.txt"]);
+    sb.cleanup();
+    sb = sandbox({ create: true });
+    mkdirSync(path.join(sb.cacheDir, "self-update"), { mode: 0o755 });
+    expect(selfUpdatePurgePlan(sb.cacheDir)).toMatchObject([{ action: "keep" }]);
+    sb.cleanup();
+    sb = sandbox({ create: true });
+    expect(selfUpdatePurgePlan(sb.cacheDir)).toEqual([]);
+  });
+  it("`eff uninstall --yes` removes the self-update work dir with the cache", async () => {
+    sb = sandbox();
+    await install();
+    const work = path.join(sb.cacheDir, "self-update");
+    mkdirSync(path.join(work, "home"), { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(work, "HOLD"), "x", { mode: 0o600 });
+    const io = makeIo(sb, { env: { ESPN_LEAGUE_ID: "0" } });
+    const { config, log } = await loadLenientRuntime(io);
+    await uninstall(io, config, log, {
+      yes: true,
+      dryRun: false,
+      keepConfig: false,
+      exportLog: undefined,
+    });
+    expect(existsSync(work)).toBe(false);
   });
   // Stage C finding uninstall-steps-omit-plugin: the README's own route (the plugin) and the copied
   // Skills were missing, so the plugin kept starting the server and re-creating the cache

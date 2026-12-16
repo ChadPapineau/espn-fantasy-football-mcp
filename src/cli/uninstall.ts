@@ -87,6 +87,7 @@ import {
   SERVER_NAME,
 } from "./print-config.js";
 import { createTerminalPrompt, type TerminalPrompt } from "./prompt.js";
+import { workDirOf } from "./self-update.js";
 import { openExistingStore } from "./store-access.js";
 
 /** Plain files of ours directly inside the cache dir. */
@@ -176,6 +177,21 @@ function isOwnRunDir(p: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * The self-update job's work dir, `<cache>/self-update` (its HOLD file, lock and APPLYING marker,
+ * the scratch HOME, a killed run's staging worktree): one private tree of ours, removed whole —
+ * kept, and said, when it is not a private directory this program made (a symlink, someone else's,
+ * group or other bits). A staging worktree's entry in the clone's .git/worktrees goes at that
+ * clone's next `git worktree prune` (git's own gc prunes it too).
+ */
+export function selfUpdatePurgePlan(cacheDir: string): PurgeStep[] {
+  const dir = workDirOf(cacheDir);
+  const k = kind(dir);
+  if (k === null) return [];
+  if (k === "dir" && isOwnRunDir(dir)) return [{ path: dir, action: "rmtree" }];
+  return [{ path: dir, action: "keep", reason: "not a private directory this program made" }];
 }
 
 /** What a purge of `dir` would delete (existing entries only), in deletion order. */
@@ -992,7 +1008,10 @@ export async function uninstall(
     opts.exportLog === undefined
       ? null
       : resolveBackupDestination(opts.exportLog, io.home, io.packageRoot, io.xattr);
-  const cachePlan = purgePlan(config.cacheDir, CACHE_FILES, CACHE_DIRS, CACHE_FILE_PATTERNS);
+  const cachePlan = [
+    ...selfUpdatePurgePlan(config.cacheDir),
+    ...purgePlan(config.cacheDir, CACHE_FILES, CACHE_DIRS, CACHE_FILE_PATTERNS),
+  ];
   const configPlan = opts.keepConfig
     ? []
     : purgePlan(config.configDir, CONFIG_FILES, [], CONFIG_FILE_PATTERNS);

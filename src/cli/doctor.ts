@@ -100,7 +100,7 @@ import {
   launchctl,
 } from "./launchd.js";
 import { availableJobs, buildableJobs } from "./install-launchd.js";
-import { selfUpdateDoctorLine } from "./self-update.js";
+import { selfUpdateDoctorLine, selfUpdateFileLines } from "./self-update.js";
 import { redactString, SecretRegistry, truncate, type Logger } from "./log.js";
 import {
   codeConfigPath,
@@ -2291,8 +2291,31 @@ export async function checkLaunchd(
     details.push(
       "waiverNextExecutionDate disagrees with waiverProcessHour read as ET: `snapshot pool` follows waiverNextExecutionDate (the process hour's zone is unverified — ADV OBJ-16)",
     );
+  // the opt-in self-update job: its last result, and what its work dir holds (a HOLD file fails the
+  // row whatever the last result says; a hand-typed run counts as much as the job's own)
+  const selfUpdate = selfUpdateDoctorLine(state);
+  const selfUpdateFiles = selfUpdateFileLines(config.cacheDir, io.clock.nowMs());
+  const selfUpdateStatus: RowStatus =
+    selfUpdate?.status === "fail" || selfUpdateFiles.status === "fail"
+      ? "fail"
+      : selfUpdate?.status === "warn" || selfUpdateFiles.status === "warn"
+        ? "warn"
+        : "ok";
+  const selfUpdateLines = [
+    ...(selfUpdate === null ? [] : [selfUpdate.line]),
+    ...selfUpdateFiles.lines,
+  ];
+  const selfUpdateHeld = selfUpdateStatus === "fail";
+  const heldSummary = "self-update is held: the runtime clone needs a manual fix";
+  const heldFix =
+    "do what ~/.cache/espn-fantasy-football-mcp/self-update/HOLD (or $EFF_CACHE_DIR/self-update/HOLD) says, then delete that file";
   if (installed.length === 0)
-    return row(11, "launchd", title, "warn", "no jobs installed", "`eff install-launchd`", details);
+    return selfUpdateHeld
+      ? row(11, "launchd", title, "fail", heldSummary, heldFix, [...details, ...selfUpdateLines])
+      : row(11, "launchd", title, "warn", "no jobs installed", "`eff install-launchd`", [
+          ...details,
+          ...selfUpdateLines,
+        ]);
   let status: RowStatus = "ok";
   let failing = 0;
   let outdated = 0;
@@ -2341,16 +2364,9 @@ export async function checkLaunchd(
     status = "warn";
     details.push(`not installed: ${missing.join(", ")}`);
   }
-  // the opt-in self-update job's last result (src/cli/self-update.ts); a failed rollback is a fail
-  const selfUpdate = selfUpdateDoctorLine(state);
-  let selfUpdateHeld = false;
-  if (selfUpdate !== null) {
-    details.push(selfUpdate.line);
-    if (selfUpdate.status === "fail") {
-      status = "fail";
-      selfUpdateHeld = true;
-    } else if (selfUpdate.status === "warn" && status === "ok") status = "warn";
-  }
+  details.push(...selfUpdateLines);
+  if (selfUpdateStatus === "fail") status = "fail";
+  else if (selfUpdateStatus === "warn" && status === "ok") status = "warn";
   return row(
     11,
     "launchd",
@@ -2359,7 +2375,7 @@ export async function checkLaunchd(
     status === "ok"
       ? `${String(installed.length)} job(s) installed and loaded`
       : selfUpdateHeld
-        ? "self-update's rollback failed: the runtime clone needs a manual fix"
+        ? heldSummary
         : failing > 0
           ? `${String(failing)} job(s) failed on their last run${missing.length > 0 ? "; some jobs are missing or not loaded" : ""}`
           : outdated > 0
@@ -2368,7 +2384,7 @@ export async function checkLaunchd(
     status === "ok"
       ? null
       : selfUpdateHeld
-        ? "run the fix in ~/.cache/espn-fantasy-football-mcp/self-update/HOLD (or $EFF_CACHE_DIR/self-update/HOLD), then delete that file"
+        ? heldFix
         : failing > 0
           ? "see each job's last error below and its log under ~/Library/Logs/espn-fantasy-football-mcp/; `eff status` lists the runs"
           : "`eff install-launchd` (re-running is safe)",

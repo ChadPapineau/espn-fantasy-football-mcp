@@ -25,6 +25,10 @@ node_modules/
 /out/
 /lib/
 *.tsbuildinfo
+# `eff self-update`'s swap siblings next to the live dist/ and node_modules/ (src/cli/self-update.ts:
+# .eff-<tree>-<next|prev|failed>-<tag>), there only while a run swaps or after one was killed
+/.eff-dist-*/
+/.eff-node_modules-*/
 /coverage/
 /.vitest/
 /.nyc_output/

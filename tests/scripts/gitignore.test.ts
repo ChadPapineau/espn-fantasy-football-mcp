@@ -37,6 +37,8 @@ describe(".gitignore (S6)", () => {
   });
 
   it.each([
+    ".eff-dist-prev-abc1234-42-1700000000000/cli.js",
+    ".eff-node_modules-next-abc1234-42-1700000000000/pkg/index.js",
     "dist/cli.js",
     "coverage/index.html",
     "lib/x.js",
