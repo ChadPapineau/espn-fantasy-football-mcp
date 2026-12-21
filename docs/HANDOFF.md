@@ -300,10 +300,13 @@ step, kickoff warnings and any new status or warning text are output changes and
      10's rates), after the output changes it covers have landed on the build branch (among them
      `docs/scratch/parked/yahoo-p1-lineup-ties.patch`, R21-5's Skill rules, and the deferred stages of the
      roadmap items).
-- **Open for the owner (2026-12-16):** opting in to `eff self-update` (README "Keeping the runtime clone current": one
-  manual update of `~/src` to `main`, then `node dist/cli.js install-launchd --jobs self-update`), and whether to narrow
-  its trust root (a ruleset requiring the three status checks on `main`; signed commits). Backlog from the landing,
-  for the owner to schedule (nothing changed):
+- **Dependabot PRs 13 and 14 (2026-12-21, owner's go-ahead):** `actions/setup-node` v7.2.0 applied here (PR 13);
+  `eslint-plugin-import-x` 4.19.0 stays declined (PR 14; the 2026-12-09 row in `docs/plan/changelog.md` "Reviews" and
+  its re-check trigger). Expect Dependabot to propose a later version: `tests/lint/dependency-review.test.ts` fails any
+  version without a passing row, on purpose.
+- **Open for the owner (2026-12-16):** whether to narrow the trust root of `eff self-update` (opted in on 2026-12-17; a
+  ruleset requiring the three status checks on `main`; signed commits). Backlog from the landing, for the owner to
+  schedule (nothing changed):
   - a seed-dependent flake that can turn `main`'s CI red at random: `tests/domain/analytics/seeding-median.test.ts:522`,
     the vacuity guard `expect(flagged).toBeGreaterThan(0)`, got 0 on `ci` 49734069860 attempt 1 (ubuntu, shard 1/3;
     green on the rerun). Fix: a guard that does not depend on the seed (a fixed seed or a forced flagged example).

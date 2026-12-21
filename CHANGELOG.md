@@ -200,6 +200,12 @@ minor version (plan 04 §4.4; plan 09 K6). One version covers the server, the Sk
   change, target split, rival need and queue position as required checks and tool output labelled
   apart from the Skill's reading. Skill text only; no `src/` change. By R21-1 a Skill change waits
   for the batched Lane 2 round.
+- **CI actions (Dependabot PR 13, reviewed 2026-12-21).** `actions/setup-node` v7.1.0 → v7.2.0 at all
+  18 uses, pinned to the tag's commit. Six commits, each signature-verified by GitHub: fixes to the
+  Node manifest lookup and the `latest`/`node` aliases, an opt-in `allow-alpha` input, and a mirror's
+  token no longer sent to GitHub endpoints. These workflows pass no token, mirror or alias input.
+  Dependabot PR 14 proposes `eslint-plugin-import-x` 4.19.0 again; the 2026-12-09 decline stands and
+  4.18.1 stays (`docs/plan/changelog.md` "Reviews").
 
 ## [0.1.0] - 2026-12-09
 
