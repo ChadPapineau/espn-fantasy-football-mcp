@@ -209,8 +209,7 @@ reply; do not edit the plan.
   After each push run `git fetch && git rev-parse HEAD origin/main` and
   confirm they match.
 - Commit messages: conventional style, e.g.
-  `docs: README — architecture diagrams (validated) and tool reference`,
-  ending with `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`.
+  `docs: README — architecture diagrams (validated) and tool reference`. No attribution trailers (no `Co-Authored-By`, no "Generated with").
 - Commit identity is already configured locally in this repo. Do not
   change git config.
 

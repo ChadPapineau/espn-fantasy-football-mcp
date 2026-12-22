@@ -209,8 +209,7 @@ say so by name and propose the honest fallback.
   each push run `git fetch && git rev-parse HEAD origin/main` and confirm they
   match.
 - Commit messages: conventional style, e.g.
-  `docs(plan): tool catalog — analytics tools with priorities`, ending
-  with `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`.
+  `docs(plan): tool catalog — analytics tools with priorities`. No attribution trailers (no `Co-Authored-By`, no "Generated with").
 - Commit identity is already configured locally in this repo. Do not
   change git config.
 

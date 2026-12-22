@@ -89,8 +89,7 @@ change exactly as you find it.
   keep it current (a checklist of OBJ/T ids: pending / applied / file §).
 - **Commit and push to `origin/main` at every natural checkpoint** — after
   every 3–4 objections are applied, not once at the end. Conventional
-  messages, e.g. `docs(plan): R1 edits — OBJ-01..04 (recorded fixtures, weight_espn, premium band, probe job)`,
-  ending with `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`.
+  messages, e.g. `docs(plan): R1 edits — OBJ-01..04 (recorded fixtures, weight_espn, premium band, probe job)`. No attribution trailers (no `Co-Authored-By`, no "Generated with").
 - **Before you are torn down, blocked, or run low on context, COMMIT AND
   PUSH FIRST, then reply.** At roughly **20% context remaining**, stop
   taking on new scope: commit, push, update `## RESUME HERE`, reply.

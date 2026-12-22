@@ -351,8 +351,7 @@ the honest alternative.
   each push run `git fetch && git rev-parse HEAD origin/main` and confirm they
   match.
 - Commit messages: conventional style, e.g.
-  `docs(plan): system architecture — shared-core decision, layers, caching`,
-  ending with `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`.
+  `docs(plan): system architecture — shared-core decision, layers, caching`. No attribution trailers (no `Co-Authored-By`, no "Generated with").
 - Commit identity is already configured locally in this repo. Do not
   change git config.
 

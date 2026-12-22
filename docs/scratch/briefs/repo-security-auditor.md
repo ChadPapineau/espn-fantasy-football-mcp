@@ -207,8 +207,7 @@ not create exactly as you find it.
   each push run `git fetch && git rev-parse HEAD origin/main` and confirm they
   match.
 - Commit messages: conventional style, e.g.
-  `docs(research): security audit — repos 1–4 (verdicts + evidence)`, ending
-  with the line `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`.
+  `docs(research): security audit — repos 1–4 (verdicts + evidence)`. No attribution trailers (no `Co-Authored-By`, no "Generated with").
 - Commit identity is already configured locally in this repo. Do not change
   git config.
 

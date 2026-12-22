@@ -153,8 +153,7 @@ Leave any file you did not create exactly as you find it.
   edits the plan between rounds). Never force-push. After each push run
   `git fetch && git rev-parse HEAD origin/main` and confirm they match.
 - Commit messages: conventional style, e.g.
-  `docs(plan): adversarial round 1 — 14 objections (3 blocking)`, ending
-  with `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`.
+  `docs(plan): adversarial round 1 — 14 objections (3 blocking)`. No attribution trailers (no `Co-Authored-By`, no "Generated with").
 - Commit identity is already configured locally in this repo. Do not
   change git config.
 
