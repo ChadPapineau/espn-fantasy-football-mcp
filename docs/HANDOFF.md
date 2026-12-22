@@ -304,6 +304,17 @@ step, kickoff warnings and any new status or warning text are output changes and
   `eslint-plugin-import-x` 4.19.0 stays declined (PR 14; the 2026-12-09 row in `docs/plan/changelog.md` "Reviews" and
   its re-check trigger). Expect Dependabot to propose a later version: `tests/lint/dependency-review.test.ts` fails any
   version without a passing row, on purpose.
+- **The brief files and the runtime clone (2026-12-21, the owner's asks):** the ten `docs/scratch/briefs/*.md` edited on
+  2026-11-10 (the old instruction to end commits with a `Co-Authored-By` trailer, replaced by "no attribution
+  trailers") are committed in `886eb1d`; CI green on `build/phase-1` and on `main` (`ci` 50961673953, `docs` 50961673987,
+  `secrets` 50961674052, attempt 1), and `main` fast-forwarded `cdff24a` → `886eb1d`. The runtime clone's copies,
+  checked byte for byte against `main`, were `git restore`d first: `eff self-update` fast-forwards with
+  `git merge --ff-only`, which refuses to overwrite a local edit, so a runtime-clone edit to a file `main` changes
+  must go before `main` moves. The scheduled job had run daily at 04:50 since 2026-12-17, `up_to_date` each time
+  (`cdff24a` landed after 2026-12-21's run). Two manual runs on the owner's word, with the job's own arguments, then
+  took the runtime clone `6917a8b` → `cdff24a` → `886eb1d` (exit 0, a clean tree; output appended to the job's log
+  after a `--- manual run requested by owner` line). Neither update changed `src/`, `skills/` or the plugin, so no
+  restart is needed. This note's own commit reaches the runtime clone at the next scheduled run.
 - **Open for the owner (2026-12-16):** whether to narrow the trust root of `eff self-update` (opted in on 2026-12-17; a
   ruleset requiring the three status checks on `main`; signed commits). Backlog from the landing, for the owner to
   schedule (nothing changed):
@@ -408,11 +419,12 @@ far:
     `config.json`); otherwise its Configuration row warns "resolves, but ESPN_LEAGUE_ID is not set" and the
     league rows report it unset;
   - optionally, delete the old ESPN keychain item;
-    - the uncommitted edits of 2026-11-10 (the one-line edit in `docs/plan/04-repo-structure-and-ci.md` §3 and
+    - ✅ resolved (the plan 04 edit in `6731f22` and `hyparquet`'s pin on 2026-12-09, the ten briefs in `886eb1d` on
+    2026-12-21, the runtime clone's copies restored): the uncommitted edits of 2026-11-10 (the one-line edit in `docs/plan/04-repo-structure-and-ci.md` §3 and
     the ten `docs/scratch/briefs/*.md` edited with it), the same in this clone and the runtime clone, and
     `hyparquet`'s pin; once the edits are committed, the runtime clone drops its copies of those eleven files
     (`git restore`) before its next `git pull --ff-only`, which otherwise aborts;
-  - Dependabot PRs 9 (the monthly npm group: 7 updates, `hyparquet` 1.33.2 among them) and 10 (`cross-spawn`
+  - ✅ resolved 2026-12-09 (`9887a3d`: the dev bumps applied, `hyparquet` 1.33.2 declined): Dependabot PRs 9 (the monthly npm group: 7 updates, `hyparquet` 1.33.2 among them) and 10 (`cross-spawn`
     7.1.2: the dev-only GHSA-ghv9-86vm-4v8m that `npm ci` reports as critical; the runtime tree audits clean),
     opened on 2026-12-01 against `main`: to review under plan 04 §2 or decline (the gate's note 5);
 
@@ -524,7 +536,7 @@ every 5 minutes, at most 90 minutes), then stop and the orchestrator notifies th
   - restart the apps after the runtime rebuild, so they load round 10's build;
   - `eff doctor --online`;
   - optionally, delete the old ESPN keychain item;
-  - the uncommitted one-line edit in `docs/plan/04-repo-structure-and-ci.md` (§3: no AI attribution trailers):
+  - ✅ committed 2026-12-09 (`6731f22`): the uncommitted one-line edit in `docs/plan/04-repo-structure-and-ci.md` (§3: no AI attribution trailers):
     commit it, or let the orchestrator commit it with `hyparquet`'s §2 pin;
   - whether to schedule R19-3's backlog (item 6).
 - **Run order since round 3** (Log, 2026-11-16 to 2026-11-27): §R11 → fix round → round 4 → §R12 →
@@ -1429,3 +1441,4 @@ approving the plan accepts them unless Chad says otherwise.
 - 2026-12-09 — Dependabot PR 12 reviewed under plan 04 §2 (`8055c5a`: prettier 3.10.2 applied; `eslint-plugin-import-x` 4.19.0 and `hyparquet` 1.34.1 declined) and `hyparquet` minor and patch updates held at 1.31.5 through the 2026 season (`3f61e4b`). The owner ruled §R21 (R21-1: an output-neutral `src/` change, proved byte-identical by tests, may reach `main` without a Lane 2 round; R21-2: a release is a tagged version, tag `v0.1.0` now; R21-3: one batched Lane 2 round in the off-season after the output-neutral stages of C12, C17, C25, C35 and C7; R21-4: the Yahoo season-fresh port before the 2027 preseason). The release commit bumps the version to 0.1.0 (`package.json`, the lockfile root, `src/version.ts`, both plugin manifests, the Skills' `metadata.version`), moves `[Unreleased]` into `CHANGELOG.md`'s `[0.1.0] - 2026-12-09`, makes `check-changelog.mjs` release a section over GitHub's 125,000-character body limit with its lead and a link (the section is about 137,000), and updates the README; `main` is fast-forwarded to it once CI is green, then `v0.1.0` is tagged there and `release.yml` publishes the Release.
 - 2026-12-09 — Release `v0.1.0`: the release commit `6cb7c5f` (CI green on `build/phase-1`: `ci` 48256165414, `docs` 48256164777, `secrets` 48256164614; the full local gate green on a clean worktree of it: 15,423 unit tests passed and 11 skipped, 230 process tests, `npm pack --dry-run` 0.1.0 with 831 files); `main` fast-forwarded `8055c5a` → `6cb7c5f` (no merge commit, the no-reply identity) with CI green on `main` (`ci` 48259885509, `docs` 48259885740, `secrets` 48259885674); the annotated tag `v0.1.0` pushed on `6cb7c5f`; `release.yml` run 48263837286 green (the full gate, `build`, `release`), and the GitHub Release `v0.1.0` carries `espn-fantasy-football-mcp-0.1.0.tgz` and its `.sha256` (verified). The runtime clone is not updated by this step.
 - 2026-12-16 — `eff self-update` on `main` (opt-in, not installed anywhere): `build/self-update` merged `main` `affb9cd` (`7c3aee6`), two independent security reviews and their fixes (`6ecdd5c`, `a90a01f`), one verification round and its fixes (`1af1de9`), the verifiers' own scripts re-run green, four pinning tests (`0de9d1f`), README and CHANGELOG (`de3adc0`). Local gate green (16 steps green on a clean tree at `0de9d1f`: 16,163 unit tests passed and 11 skipped, coverage 97.61/92.49/98.81/98.53, 230 process tests, `npm pack --dry-run` 883 files); CI green on `build/self-update` (`ci` 49734069860 (attempt 3), `docs` 49734069791 (attempt 2), `secrets` 49734069804); `main` fast-forwarded `affb9cd` → `0de9d1f`, CI green on `main` (`ci` 49743777310, `docs` 49743777270, `secrets` 49743777275). The runtime clone is still at `7899a4e`.
+- 2026-12-21 — Dependabot PR 13 applied (`cdff24a`: `actions/setup-node` v7.2.0 at all 18 pins; CI green on `build/phase-1` and on `main`: `ci` 50861256144, `docs` 50861256199, `secrets` 50861256352), PR 14 (`eslint-plugin-import-x` 4.19.0) left declined, both PRs closed with comments; `main` fast-forwarded `6917a8b` → `cdff24a`. The ten brief files of 2026-11-10 committed (`886eb1d`, CI green on both branches), `main` fast-forwarded to it. The runtime clone's identical copies restored, then `eff self-update` run by hand twice on the owner's word: `6917a8b` → `cdff24a` → `886eb1d`, exit 0 (the scheduled job had run daily since 2026-12-17, up to date each time).
